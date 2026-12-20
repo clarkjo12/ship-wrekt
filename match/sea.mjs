@@ -4,8 +4,8 @@
  *
  *   PORT=8090 node match/sea.mjs
  */
-import { readFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, existsSync, statSync } from "node:fs";
+import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { WebSocketServer } from "ws";
@@ -296,9 +296,20 @@ function attach(socket) {
 }
 
 const pageFile = join(dirname(fileURLToPath(import.meta.url)), "index.html");
+const publicDir = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
+const types = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".webp": "image/webp",
+  ".glb": "model/gltf-binary",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+};
 
 const http = createServer((req, res) => {
-  const path = (req.url || "/").split("?")[0];
+  const path = decodeURIComponent((req.url || "/").split("?")[0]);
   if (path === "/health") {
     res.writeHead(200, { "content-type": "text/plain" });
     res.end("ok");
@@ -311,6 +322,16 @@ const http = createServer((req, res) => {
     });
     res.end(readFileSync(pageFile));
     return;
+  }
+  const rel = path.replace(/^\/+/, "");
+  if (rel && !rel.includes("..")) {
+    const file = resolve(publicDir, rel);
+    if (file.startsWith(publicDir + "/") && existsSync(file) && statSync(file).isFile()) {
+      const type = types[extname(file).toLowerCase()] || "application/octet-stream";
+      res.writeHead(200, { "content-type": type, "cache-control": "public, max-age=86400" });
+      res.end(readFileSync(file));
+      return;
+    }
   }
   res.writeHead(404, { "content-type": "text/plain" });
   res.end("not found");
