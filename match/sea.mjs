@@ -14,7 +14,7 @@ const PORT = Number(process.env.PORT || 8090);
 const WORLD_R = 1114;
 const MAX_HP = 540;
 const SEATS = 3;
-const TICK = 1 / 20;
+const TICK = 1 / 60;
 const MINE_RELOAD = 7;
 const MINE_DAMAGE = 76;
 const TORPEDO_RELOAD = 15;
@@ -252,7 +252,7 @@ setInterval(() => {
     acc -= TICK;
   }
   broadcast();
-}, 50);
+}, 16);
 
 function send(socket, obj) {
   if (socket.readyState === 1) socket.send(JSON.stringify(obj));
