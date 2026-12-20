@@ -1,5 +1,5 @@
 import { lobby } from "@/game/lobby";
-import { playFire, playMine } from "@/game/audio";
+import { playFire, playMine, playTorpedo } from "@/game/audio";
 import { WORLD_R, bombs, claimSign, flightScale, hurtPeer, hurtPlayer, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, rounds, run, separatedPoint, ship, shot, spawnMote, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
 import { jetTouchesCarrier } from "@/components/helm/parts";
 import { waveHeight } from "@/game/waves";
@@ -511,25 +511,39 @@ export function stepPeers(dt: number, time: number) {
         peer.x = pose.x;
         peer.z = pose.z;
         peer.yaw = pose.yaw;
-        peer.hp = Math.max(0, pose.hp);
+        if (pose.hp < peer.hp) peer.hp = Math.max(0, pose.hp);
         peer.speed = pose.speed;
         aimPeer(peer);
-        const sortie = sorties[index];
-        if (sortie) {
-          if (pose.jet) {
-            sortie.live = true;
-            sortie.x = pose.jet.x;
-            sortie.y = pose.jet.y;
-            sortie.z = pose.jet.z;
-            sortie.nx = pose.jet.nx;
-            sortie.ny = pose.jet.ny;
-            sortie.nz = pose.jet.nz;
-            sortie.yaw = pose.jet.yaw;
-            sortie.pitch = pose.jet.pitch;
-            sortie.roll = pose.jet.roll;
-          } else {
-            sortie.live = false;
+        if (ship.started && !wreck.sinking && peer.hp > 0) {
+          const dx = ship.x - peer.x;
+          const dz = ship.z - peer.z;
+          const gap = Math.hypot(dx, dz) || 1;
+          const ahead = (dx * peer.fx + dz * peer.fz) / gap;
+          peer.torpedoWait = Math.max(0, peer.torpedoWait - dt);
+          peer.mineWait = Math.max(0, peer.mineWait - dt);
+          if (peer.torpedoWait <= 0 && gap > 48 && gap < 680 && ahead > 0.6) {
+            launchTorpedo(peer.x, peer.z, peer.fx, peer.fz, peer.name);
+            peer.torpedoWait = TORPEDO_RELOAD * 0.7;
+            playTorpedo();
           }
+          if (peer.mineWait <= 0 && gap < 240 && ahead < 0.4) {
+            layMine(peer.x - peer.fx * 22, peer.z - peer.fz * 22, peer.name);
+            peer.mineWait = 5;
+            playMine();
+          }
+        }
+        const sortie = sorties[index];
+        if (sortie && pose.jet) {
+          sortie.live = true;
+          sortie.x = pose.jet.x;
+          sortie.y = pose.jet.y;
+          sortie.z = pose.jet.z;
+          sortie.nx = pose.jet.nx;
+          sortie.ny = pose.jet.ny;
+          sortie.nz = pose.jet.nz;
+          sortie.yaw = pose.jet.yaw;
+          sortie.pitch = pose.jet.pitch;
+          sortie.roll = pose.jet.roll;
         }
       }
       continue;

@@ -343,17 +343,22 @@ export function ChaseRig() {
       fov = ship.bridge ? 52 : 40;
       if (shot.active) {
       flying = true;
+      const back = tune.jetZoom;
       const sp = Math.sin(shot.pitch);
       const cp = Math.cos(shot.pitch);
       const ux = Math.sin(shot.yaw) * sp;
       const uy = cp;
       const uz = Math.cos(shot.yaw) * sp;
       eye.set(
-        shot.x - shot.nx * 16 + ux * 4.2,
-        shot.y - shot.ny * 16 + uy * 4.2,
-        shot.z - shot.nz * 16 + uz * 4.2,
+        shot.x - shot.nx * back + ux * back * 0.26,
+        shot.y - shot.ny * back + uy * back * 0.26,
+        shot.z - shot.nz * back + uz * back * 0.26,
       );
-      aim.set(shot.x + shot.nx * 24, shot.y + shot.ny * 24, shot.z + shot.nz * 24);
+      aim.set(
+        shot.x + shot.nx * back * 1.5,
+        shot.y + shot.ny * back * 1.5,
+        shot.z + shot.nz * back * 1.5,
+      );
       flightUp.set(ux, uy, uz);
       fov = 54;
     } else if (ship.bridge) {

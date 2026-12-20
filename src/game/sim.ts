@@ -355,12 +355,12 @@ export const rafts: Raft[] = [
   { live: false, x: 0, z: 0, wait: 0, drop: true },
 ];
 
-export function separatedPoint(avoid: Array<{ x: number; z: number }>, minGap = 280) {
-  let best = { x: 220, z: 0 };
+export function separatedPoint(avoid: Array<{ x: number; z: number }>, minGap = 560) {
+  let best = { x: 420, z: 0 };
   let bestGap = -1;
-  for (let attempt = 0; attempt < 28; attempt++) {
+  for (let attempt = 0; attempt < 40; attempt++) {
     const ang = Math.random() * Math.PI * 2;
-    const radius = Math.min(520, 160 + attempt * 14 + Math.random() * 36);
+    const radius = 240 + Math.random() * 560;
     const x = Math.cos(ang) * radius;
     const z = Math.sin(ang) * radius;
     let gap = 9999;
@@ -426,6 +426,7 @@ const TUNE_DEFAULTS = {
   hold: JET_HOLD,
   holdIn: JET_HOLD_IN,
   roll: 0.85,
+  jetZoom: 16,
   pitchMin: -1.05,
   pitchMax: 1.05,
   ceiling: 420,
@@ -473,8 +474,7 @@ if (typeof localStorage !== "undefined" && localStorage.getItem(FEEL_KEY) !== "a
   localStorage.setItem(FEEL_KEY, "aim");
   localStorage.setItem(TUNE_KEY, JSON.stringify(tune));
 }
-tune.pitchMin = TUNE_DEFAULTS.pitchMin;
-tune.pitchMax = TUNE_DEFAULTS.pitchMax;
+Object.assign(tuneDefaults, tune);
 
 export function saveTune() {
   if (typeof localStorage === "undefined") return;
@@ -482,8 +482,8 @@ export function saveTune() {
 }
 
 export function resetTune() {
-  Object.assign(tune, TUNE_DEFAULTS);
-  if (typeof localStorage !== "undefined") localStorage.removeItem(TUNE_KEY);
+  Object.assign(tune, tuneDefaults);
+  saveTune();
 }
 
 export const shot = {

@@ -50,6 +50,7 @@ type Snap = {
   mine: number;
   launch: number;
   torpedo: number;
+  bomb: number;
   boost: number;
   debug: boolean;
   pitch: number;
@@ -118,6 +119,7 @@ function readSnap(): Snap {
     mine: ship.mineWait,
     launch: ship.launchWait,
     torpedo: ship.torpedoWait,
+    bomb: shot.bombWait,
     boost: ship.boost,
     debug: debugOpen,
     pitch: shot.pitch,
@@ -135,7 +137,9 @@ function readSnap(): Snap {
     watch: lobby.watch,
     watching: lobby.players[lobby.watch]?.name ?? "",
     seats: lobby.players.map((player) => player.name),
-    others: peers.map((peer) => {
+    others: peers
+      .filter((peer) => peer.humanId || !peer.dormant)
+      .map((peer) => {
       const dx = peer.x - ship.x;
       const dz = peer.z - ship.z;
       const range = 48 / WORLD_R;
@@ -195,6 +199,7 @@ const TUNE_ROWS: Array<{
   { key: "hold", label: "Hold extra", min: 0, max: 8, step: 0.05 },
   { key: "holdIn", label: "Hold time", min: 0.05, max: 2, step: 0.01 },
   { key: "roll", label: "Bank", min: 0, max: 2.5, step: 0.01 },
+  { key: "jetZoom", label: "Jet zoom", min: 4, max: 80, step: 0.5 },
   { key: "ceiling", label: "Ceiling", min: 40, max: 900, step: 5 },
   { key: "levelWait", label: "Level delay", min: 0, max: 8, step: 0.05 },
   { key: "levelRate", label: "Level pull", min: 0, max: 3, step: 0.01 },
@@ -671,41 +676,67 @@ export function Overlay() {
                       </svg>
                     </button>
                   )}
+                  {snap.flying ? (
+                    <button
+                      type="button"
+                      className="torpedo-timer is-full"
+                      aria-label="Gun"
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        touch.gun = true;
+                      }}
+                      onPointerUp={() => {
+                        touch.gun = false;
+                      }}
+                      onPointerCancel={() => {
+                        touch.gun = false;
+                      }}
+                    >
+                      <span className="torpedo-timer-ring" />
+                      <svg className="mine-pad-mark gun-mark" viewBox="0 0 32 32" aria-hidden="true">
+                        <path d="M5 25.5 13 17.5" />
+                        <path d="M9 27.5 17 19.5" />
+                        <path d="M13 29.5 21 21.5" />
+                        <ellipse cx="15.2" cy="15.2" rx="2.3" ry="1.15" transform="rotate(-45 15.2 15.2)" />
+                        <ellipse cx="19.2" cy="17.2" rx="2.3" ry="1.15" transform="rotate(-45 19.2 17.2)" />
+                        <ellipse cx="23.2" cy="19.2" rx="2.3" ry="1.15" transform="rotate(-45 23.2 19.2)" />
+                      </svg>
+                    </button>
+                  ) : (
                   <div
                     className={`torpedo-timer${snap.torpedo > 0 ? "" : " is-full"}`}
-                    aria-label={snap.flying ? "Bomb" : "Torpedo"}
+                    aria-label="Torpedo"
                     style={{
                       ["--fish" as string]: `${snap.torpedo > 0 ? 1 - snap.torpedo / TORPEDO_RELOAD : 1}turn`,
                     }}
                   >
                     <span className="torpedo-timer-ring" />
-                    {snap.flying ? (
-                      <svg className="torpedo-timer-mark" viewBox="0 0 32 32" aria-hidden="true">
-                        <path
-                          fill="#1a0908"
-                          d="M16 3.2c2.4 0 4.2 4.4 4.2 9.4 0 3.1-1.1 5.5-2.1 6.6V22h3.4l1.3 3.4H9.2L10.5 22h3.4v-2.8c-1-1.1-2.1-3.5-2.1-6.6 0-5 1.8-9.4 4.2-9.4z"
-                        />
-                        <path fill="#c45c18" d="M13.6 9.2h4.8v1.6h-4.8z" />
-                        <path stroke="#1a0908" strokeWidth="1.4" strokeLinecap="round" d="M11 27.2h10" />
-                      </svg>
-                    ) : (
-                      <svg className="torpedo-timer-mark" viewBox="0 0 64 28" aria-hidden="true">
-                        <path
-                          fill="#ff3a2a"
-                          stroke="#1a0908"
-                          strokeWidth="1.4"
-                          strokeLinejoin="round"
-                          d="M10 14c0-4 6-6 12-6h22l6-5 2 5h4l4-3v8l-4-3h-4l-2 5-6-5H22c-6 0-12-2-12-6z"
-                        />
-                      </svg>
-                    )}
+                    <svg className="torpedo-timer-mark" viewBox="0 0 64 28" aria-hidden="true">
+                      <path
+                        fill="#ff3a2a"
+                        stroke="#1a0908"
+                        strokeWidth="1.4"
+                        strokeLinejoin="round"
+                        d="M10 14c0-4 6-6 12-6h22l6-5 2 5h4l4-3v8l-4-3h-4l-2 5-6-5H22c-6 0-12-2-12-6z"
+                      />
+                    </svg>
                   </div>
+                  )}
                   <button
                     type="button"
-                    className={`mine-pad${snap.mine > 0 ? "" : " is-full"}`}
-                    aria-label={snap.flying ? "Gun" : "Mine"}
+                    className={`mine-pad${(snap.flying ? snap.bomb : snap.mine) > 0 ? "" : " is-full"}`}
+                    aria-label={snap.flying ? "Bomb" : "Mine"}
                     style={{
-                      ["--mine" as string]: `${snap.mine > 0 ? 1 - snap.mine / MINE_RELOAD : 1}turn`,
+                      ["--mine" as string]: `${
+                        snap.flying
+                          ? snap.bomb > 0
+                            ? 1 - snap.bomb / Math.max(0.05, tune.bombWait)
+                            : 1
+                          : snap.mine > 0
+                            ? 1 - snap.mine / MINE_RELOAD
+                            : 1
+                      }turn`,
                     }}
                     onPointerDown={(event) => {
                       event.preventDefault();
@@ -721,13 +752,13 @@ export function Overlay() {
                   >
                     <span className="mine-pad-ring" />
                     {snap.flying ? (
-                      <svg className="mine-pad-mark gun-mark" viewBox="0 0 32 32" aria-hidden="true">
-                        <path d="M5 25.5 13 17.5" />
-                        <path d="M9 27.5 17 19.5" />
-                        <path d="M13 29.5 21 21.5" />
-                        <ellipse cx="15.2" cy="15.2" rx="2.3" ry="1.15" transform="rotate(-45 15.2 15.2)" />
-                        <ellipse cx="19.2" cy="17.2" rx="2.3" ry="1.15" transform="rotate(-45 19.2 17.2)" />
-                        <ellipse cx="23.2" cy="19.2" rx="2.3" ry="1.15" transform="rotate(-45 23.2 19.2)" />
+                      <svg className="torpedo-timer-mark" viewBox="0 0 32 32" aria-hidden="true">
+                        <path
+                          fill="#1a0908"
+                          d="M16 3.2c2.4 0 4.2 4.4 4.2 9.4 0 3.1-1.1 5.5-2.1 6.6V22h3.4l1.3 3.4H9.2L10.5 22h3.4v-2.8c-1-1.1-2.1-3.5-2.1-6.6 0-5 1.8-9.4 4.2-9.4z"
+                        />
+                        <path fill="#c45c18" d="M13.6 9.2h4.8v1.6h-4.8z" />
+                        <path stroke="#1a0908" strokeWidth="1.4" strokeLinecap="round" d="M11 27.2h10" />
                       </svg>
                     ) : (
                       <svg className="mine-pad-mark" viewBox="0 0 32 32" aria-hidden="true">
@@ -759,9 +790,6 @@ export function Overlay() {
                       <path d="M8 24 L16 16 L24 24" />
                     </svg>
                   </button>
-                </div>
-                <div className="boost-tank" aria-label="Boost">
-                  <span className="boost-tank-fill" style={{ transform: `scaleY(${snap.boost})` }} />
                 </div>
               </div>
             </div>

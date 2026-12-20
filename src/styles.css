@@ -374,35 +374,10 @@ a.btn {
   gap: 8px;
 }
 
-.boost-tank {
-  position: relative;
-  flex: none;
-  width: 16px;
-  height: 180px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in oklab, #c45c18 75%, #fff);
-  background:
-    linear-gradient(to top, color-mix(in oklab, #c45c18 18%, transparent), transparent 70%),
-    color-mix(in oklab, #07141c 55%, transparent);
-  box-shadow: 0 0 18px color-mix(in oklab, #c45c18 28%, transparent);
-  overflow: hidden;
-}
-
 .dial-col {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.boost-tank-fill {
-  position: absolute;
-  left: 2px;
-  right: 2px;
-  bottom: 2px;
-  height: calc(100% - 4px);
-  transform-origin: center bottom;
-  border-radius: 999px;
-  background: linear-gradient(to top, #6a2c0c, #c45c18 55%, #e8893a);
 }
 
 .jet-timer,
@@ -485,6 +460,18 @@ a.btn {
   mask: conic-gradient(from 0deg, #000 0turn, #000 var(--fish), transparent var(--fish));
 }
 
+.torpedo-timer {
+  position: relative;
+}
+
+button.torpedo-timer {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+
 .torpedo-timer-mark {
   position: absolute;
   z-index: 2;
@@ -549,12 +536,12 @@ a.btn {
 
 .aa-pad::before {
   content: "";
-  background: #1a2430;
+  background: #3a2a10;
 }
 
 .aa-pad-ring {
   z-index: 1;
-  background: linear-gradient(to top, #3d5366, #8aa4b8 55%, #e7eef3);
+  background: linear-gradient(to top, #7a4a10, #d9a032 55%, #f6e0a4);
 }
 
 .aa-pad-mark {

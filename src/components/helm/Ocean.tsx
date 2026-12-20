@@ -310,7 +310,7 @@ export function Ocean() {
           uTime: { value: 0 },
           uRadius: { value: WORLD_R },
         },
-        side: THREE.FrontSide,
+        side: THREE.DoubleSide,
         toneMapped: false,
         fog: false,
         vertexShader: /* glsl */ `
@@ -322,6 +322,7 @@ export function Ocean() {
             vec2 p = world.xz;
             float h = sin(dot(p, vec2(0.009, 0.015)) + uTime * 0.28) * 2.2;
             h += sin(dot(p, vec2(-0.021, 0.007)) - uTime * 0.41) * 1.15;
+            h += sin(dot(p, vec2(0.004, -0.006)) + uTime * 0.12) * 3.4;
             world.y += h;
             vCrest = h;
             vWorld = world.xyz;
@@ -329,18 +330,25 @@ export function Ocean() {
           }
         `,
         fragmentShader: /* glsl */ `
+          uniform float uTime;
           uniform float uRadius;
           varying vec3 vWorld;
           varying float vCrest;
           void main() {
             float r = length(vWorld.xz);
             float lip = smoothstep(uRadius + 28.0, uRadius + 1.2, r);
-            vec3 far = vec3(0.12, 0.34, 0.56);
-            vec3 mid = vec3(0.28, 0.58, 0.78);
+            vec3 far = vec3(0.30, 0.58, 0.78);
+            vec3 mid = vec3(0.48, 0.76, 0.90);
             float span = clamp((r - uRadius) / (uRadius * 6.0), 0.0, 1.0);
             vec3 color = mix(mid, far, span);
             float swell = clamp(vCrest * 0.22 + 0.5, 0.0, 1.0);
             color = mix(color * 0.86, color + vec3(0.06, 0.08, 0.06), swell);
+            float lane = sin(vWorld.x * 0.0035 + vWorld.z * 0.0012 - uTime * 0.16);
+            float cross = sin(vWorld.x * -0.0016 + vWorld.z * 0.0048 + uTime * 0.07);
+            color += vec3(0.025, 0.045, 0.04) * lane;
+            color *= 0.93 + 0.07 * cross;
+            float foam = smoothstep(0.4, 1.4, vCrest) * (0.35 + 0.65 * lip);
+            color = mix(color, vec3(0.8, 0.9, 0.94), foam * 0.16);
             color = mix(color, vec3(0.86, 0.95, 0.99), lip * 0.7);
             gl_FragColor = vec4(color, 1.0);
           }
@@ -378,8 +386,8 @@ export function Ocean() {
       <mesh rotation-x={-Math.PI / 2} material={material} frustumCulled={false} renderOrder={1}>
         <planeGeometry args={[span, span, 64, 64]} />
       </mesh>
-      <mesh rotation-x={-Math.PI / 2} position={[0, OUTER_Y, 0]} material={outer} renderOrder={0}>
-        <ringGeometry args={[WORLD_R + 1.2, WORLD_R * 8, 96, 8]} />
+      <mesh rotation-x={-Math.PI / 2} position={[0, OUTER_Y, 0]} material={outer} frustumCulled={false} renderOrder={2}>
+        <ringGeometry args={[WORLD_R + 1.2, WORLD_R * 8, 96, 16]} />
       </mesh>
       <Falls />
     </group>

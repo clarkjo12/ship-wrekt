@@ -10,6 +10,42 @@ import { HullBar, HullFire } from "@/components/helm/Stage";
 
 const tagAnchor = new THREE.Vector3();
 
+function repaintTag(tag: THREE.Sprite, name: string, hull: string) {
+  const canvas = tag.material.map?.image as HTMLCanvasElement | undefined;
+  const context = canvas?.getContext("2d");
+  if (!canvas || !context) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "rgba(7, 12, 16, 0.72)";
+  context.beginPath();
+  context.roundRect(36, 18, 440, 92, 28);
+  context.fill();
+  context.fillStyle = "#e7eef2";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.font = "600 54px Arial, sans-serif";
+  context.fillText(name, 256, 48);
+  context.fillStyle = "#9eb0ba";
+  context.font = "500 28px Arial, sans-serif";
+  context.fillText(`CVN-${hull}`, 256, 86);
+  if (tag.material.map) tag.material.map.needsUpdate = true;
+}
+
+function repaintStern(material: THREE.MeshStandardMaterial, name: string, hull: string) {
+  const canvas = material.map?.image as HTMLCanvasElement | undefined;
+  const context = canvas?.getContext("2d");
+  if (!canvas || !context) return;
+  context.fillStyle = "#1b252b";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#e8eef2";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.font = "600 68px Arial, sans-serif";
+  context.fillText(name, canvas.width / 2, canvas.height * 0.4);
+  context.font = "500 36px Arial, sans-serif";
+  context.fillText(hull, canvas.width / 2, canvas.height * 0.72);
+  if (material.map) material.map.needsUpdate = true;
+}
+
 function nameSprite(name: string, hull: string) {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
@@ -205,6 +241,12 @@ function PeerHull({
     const peer = peers[index];
     const node = group.current;
     if (!peer || !node) return;
+    const label = `${peer.name}|${peer.hull}`;
+    if (tag && tag.userData.label !== label) {
+      tag.userData.label = label;
+      repaintTag(tag, peer.name, peer.hull);
+      repaintStern(mat.sternMat, peer.name.toUpperCase(), peer.hull);
+    }
     node.visible = !peer.dormant || Boolean(peer.humanId);
     const water = waveHeight(peer.x, peer.z, state.clock.elapsedTime);
     const age = peer.hp <= 0 ? peer.sunkAge : 0;

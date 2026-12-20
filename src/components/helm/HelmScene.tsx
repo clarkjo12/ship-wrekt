@@ -12,7 +12,7 @@ export default function HelmScene() {
   return (
     <Canvas
       className="webgl"
-      camera={{ fov: 42, position: [0, 22, 64], near: 0.1, far: 2200 }}
+      camera={{ fov: 42, position: [0, 22, 64], near: 0.1, far: 12000 }}
       dpr={[1, 1.25]}
       shadows
       gl={{

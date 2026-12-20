@@ -50,7 +50,7 @@ import {
   wreck,
 } from "@/game/sim";
 import { lobby } from "@/game/lobby";
-import { sea, selfShip } from "@/game/sea";
+import { glideFrame, sea } from "@/game/sea";
 import { waveHeight, waveVelocityY } from "@/game/waves";
 import { CARRIER_BOXES, buildCarrier, jetTouchesCarrier } from "@/components/helm/parts";
 import { DeckJets, RunwayLights } from "@/components/helm/phantom";
@@ -698,24 +698,19 @@ export function Ship() {
     const rb = body.current;
     if (!rb) return;
     const dt = Math.min(delta, 0.05);
-    if (sea.on) {
-      const me = selfShip();
-      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
-      if (!me || sea.seat !== "play") {
-        rb.setTranslation({ x: 0, y: -80, z: 0 }, true);
-        return;
-      }
-      const half = me.yaw * 0.5;
-      rb.setTranslation({ x: me.x, y: 1.6, z: me.z }, true);
-      rb.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
-      return;
-    }
     if (lobby.seat === "queue") {
       rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
       rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
       rb.setTranslation({ x: 0, y: -80, z: 0 }, true);
       return;
+    }
+    const smooth = sea.on && !shot.active ? glideFrame(dt) : null;
+    if (smooth) {
+      const half = smooth.yaw * 0.5;
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setTranslation({ x: smooth.x, y: 1.6, z: smooth.z }, true);
+      rb.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
     }
     const time = state.clock.elapsedTime;
 
@@ -1052,7 +1047,7 @@ export function Ship() {
       }
       ship.vx = 0;
       ship.vz = 0;
-    } else if (!respawned && !run.falling) {
+    } else if (!respawned && !run.falling && !smooth) {
       const mass = Math.max(1, rb.mass());
       let nvx: number;
       let nvy: number;
@@ -1098,7 +1093,7 @@ export function Ship() {
       ship.vz = vz;
     }
 
-    if (!respawned && !run.falling && !wreck.sinking && up.y < 0.45) {
+    if (!smooth && !respawned && !run.falling && !wreck.sinking && up.y < 0.45) {
       const yaw = Math.atan2(-forward.x, -forward.z);
       const half = yaw * 0.5;
       rb.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
