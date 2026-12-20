@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Keelwake",
+      "hasCanvas": false,
+      "bodyTextLen": 295,
+      "bodyTextHash": "c620eebb9b665926fb9757c5fa3112965c6cb7a05cb1f3cd98ec5085da061b1b",
+      "bodyTextPrefix": "CVN-91 Keelwake Helm the carrier on the water. Space puts you in",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Keelwake",
+      "hasCanvas": false,
+      "bodyTextLen": 295,
+      "bodyTextHash": "c620eebb9b665926fb9757c5fa3112965c6cb7a05cb1f3cd98ec5085da061b1b",
+      "bodyTextPrefix": "CVN-91 Keelwake Helm the carrier on the water. Space puts you in",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-preview.json"
+}

@@ -1,0 +1,932 @@
+import { useEffect, useRef, useState } from "react";
+import { Compass } from "lucide-react";
+import { startEngine } from "@/game/audio";
+import { acknowledgeHeld, debugOpen, focusHelm, inputAxes, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
+import { installCrashLog, perf, perfLines } from "@/game/perf";
+import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, killNotes, planeNotes, resetTune, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
+import { Online } from "@/components/Online";
+import { lobby } from "@/game/lobby";
+import { peers, sorties } from "@/game/peers";
+
+type Snap = {
+  knots: number;
+  heading: number;
+  throttle: number;
+  rudder: number;
+  bridge: boolean;
+  flying: boolean;
+  jet: number;
+  left: number;
+  over: boolean;
+  score: number;
+  dealt: number;
+  taken: number;
+  killCount: number;
+  sinking: boolean;
+  sunkBy: string;
+  sunkFirst: string;
+  sunkFirstPct: number;
+  sunkSecond: string;
+  sunkSecondPct: number;
+  lived: number;
+  planes: Array<{
+    id: number;
+    killer: string;
+    line: string;
+    age: number;
+  }>;
+  kills: Array<{
+    id: number;
+    killer: string;
+    firstName: string;
+    first: number;
+    secondName: string;
+    second: number;
+    age: number;
+  }>;
+  hp: number;
+  maxHp: number;
+  name: string;
+  mine: number;
+  launch: number;
+  torpedo: number;
+  boost: number;
+  debug: boolean;
+  pitch: number;
+  yawRate: number;
+  hold: number;
+  scale: number;
+  pace: number;
+  aa: boolean;
+  seat: "play" | "queue";
+  ahead: number;
+  watch: number;
+  watching: string;
+  seats: string[];
+  others: Array<{
+    id: string;
+    name: string;
+    hull: string;
+    meters: number;
+    bx: number;
+    by: number;
+    hp: number;
+    maxHp: number;
+  }>;
+};
+
+function readSnap(): Snap {
+  return {
+    knots: ship.knots,
+    heading: ship.heading,
+    throttle: ship.throttle,
+    rudder: ship.rudder,
+    bridge: ship.bridge,
+    flying: shot.active,
+    jet: shot.hp,
+    left: shot.left,
+    over: run.over,
+    score: run.score,
+    dealt: run.dealt,
+    taken: run.taken,
+    killCount: run.kills,
+    sinking: wreck.sinking,
+    sunkBy: wreck.sunkBy,
+    sunkFirst: wreck.firstName,
+    sunkFirstPct: wreck.first,
+    sunkSecond: wreck.secondName,
+    sunkSecondPct: wreck.second,
+    lived: wreck.lived,
+    planes: planeNotes.map((note) => ({
+      id: note.id,
+      killer: note.killer,
+      line: note.line,
+      age: note.age,
+    })),
+    kills: killNotes.map((note) => ({
+      id: note.id,
+      killer: note.killer,
+      firstName: note.firstName,
+      first: note.first,
+      secondName: note.secondName,
+      second: note.second,
+      age: note.age,
+    })),
+    hp: ship.hp,
+    maxHp: ship.maxHp,
+    name: ship.name,
+    mine: ship.mineWait,
+    launch: ship.launchWait,
+    torpedo: ship.torpedoWait,
+    boost: ship.boost,
+    debug: debugOpen,
+    pitch: shot.pitch,
+    yawRate: shot.yawRate,
+    hold: shot.turnHold,
+    scale: shot.turnScale,
+    pace: tune.speed * (1 + (tune.boost - 1) * shot.boostMix),
+    aa: sorties.some(
+      (sortie) =>
+        sortie.live &&
+        Math.hypot(sortie.x - ship.x, sortie.y - ship.y, sortie.z - ship.z) < AA_RANGE,
+    ),
+    seat: lobby.seat,
+    ahead: lobby.ahead,
+    watch: lobby.watch,
+    watching: lobby.players[lobby.watch]?.name ?? "",
+    seats: lobby.players.map((player) => player.name),
+    others: peers.map((peer) => {
+      const dx = peer.x - ship.x;
+      const dz = peer.z - ship.z;
+      const range = 48 / WORLD_R;
+      return {
+        id: peer.id,
+        name: peer.name,
+        hull: peer.hull,
+        meters: Math.round(Math.hypot(dx, dz)),
+        bx: (dx * ship.rx + dz * ship.rz) * range,
+        by: -(dx * ship.fx + dz * ship.fz) * range,
+        hp: peer.hp,
+        maxHp: peer.maxHp,
+      };
+    }),
+  };
+}
+
+const BEST_KEY = "keelwake-best";
+
+function readBest() {
+  try {
+    const value = Number(localStorage.getItem(BEST_KEY));
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function storeBest(seconds: number) {
+  try {
+    localStorage.setItem(BEST_KEY, String(seconds));
+  } catch {
+    /* private mode */
+  }
+}
+
+function hullColor(ratio: number) {
+  if (ratio > 0.55) return "#3dbe6e";
+  if (ratio > 0.28) return "#e2b23a";
+  return "#d4534a";
+}
+
+const TUNE_ROWS: Array<{
+  key: keyof typeof tune;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+}> = [
+  { key: "speed", label: "Speed", min: 10, max: 120, step: 0.5 },
+  { key: "boost", label: "Boost", min: 1, max: 3, step: 0.01 },
+  { key: "spool", label: "Boost spool", min: 0.2, max: 8, step: 0.1 },
+  { key: "yaw", label: "Yaw", min: 0.2, max: 8, step: 0.05 },
+  { key: "pitch", label: "Pitch", min: 0.2, max: 8, step: 0.05 },
+  { key: "slew", label: "Slew", min: 1, max: 24, step: 0.1 },
+  { key: "tap", label: "Tap", min: 0.5, max: 8, step: 0.05 },
+  { key: "hold", label: "Hold extra", min: 0, max: 8, step: 0.05 },
+  { key: "holdIn", label: "Hold time", min: 0.05, max: 2, step: 0.01 },
+  { key: "roll", label: "Bank", min: 0, max: 2.5, step: 0.01 },
+  { key: "ceiling", label: "Ceiling", min: 40, max: 900, step: 5 },
+  { key: "levelWait", label: "Level delay", min: 0, max: 8, step: 0.05 },
+  { key: "levelRate", label: "Level pull", min: 0, max: 3, step: 0.01 },
+  { key: "flight", label: "Flight seconds", min: 5, max: 90, step: 1 },
+  { key: "gunInterval", label: "Gun interval", min: 0.02, max: 0.4, step: 0.01 },
+  { key: "gunDamage", label: "Gun damage", min: 0.2, max: 30, step: 0.1 },
+  { key: "gunLife", label: "Gun life", min: 0.2, max: 6, step: 0.05 },
+  { key: "gunSpeed", label: "Gun speed", min: 40, max: 400, step: 5 },
+  { key: "bullet", label: "Bullet size", min: 0.05, max: 1.5, step: 0.01 },
+  { key: "bombDamage", label: "Bomb damage", min: 10, max: 600, step: 1 },
+  { key: "bombWait", label: "Bomb cooldown", min: 0.1, max: 5, step: 0.05 },
+  { key: "bombRadius", label: "Bomb radius", min: 4, max: 80, step: 1 },
+];
+
+function StatsMenu() {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    installCrashLog();
+    const id = window.setInterval(() => setTick((n) => n + 1), 400);
+    return () => window.clearInterval(id);
+  }, []);
+  void tick;
+  const gpu = perf.gpuMs < 0 ? "n/a" : `${perf.gpuMs.toFixed(1)} ms`;
+  const rows = [
+    ["FPS", perf.fps.toFixed(0)],
+    ["CPU frame", `${perf.frameMs.toFixed(1)} ms`],
+    ["GPU frame", gpu],
+    ["Draw calls", String(perf.calls)],
+    ["Triangles", String(perf.triangles)],
+    ["Geometries", String(perf.geometries)],
+    ["Textures", String(perf.textures)],
+    ["Programs", String(perf.programs)],
+    ["JS heap", perf.heap > 0 ? `${perf.heap.toFixed(0)} MB` : "n/a"],
+    ["Context lost", String(perf.lost)],
+    ["GPU", perf.renderer || "…"],
+  ];
+  return (
+    <aside className="debug-card stats-card">
+      <p className="debug-title">Stats · 6 hides</p>
+      {rows.map(([label, value]) => (
+        <p key={label} className="stat-row">
+          <span>{label}</span>
+          <span>{value}</span>
+        </p>
+      ))}
+      <p className="debug-title">Run log</p>
+      <pre className="stat-log">{perfLines().slice(-12).join("\n")}</pre>
+    </aside>
+  );
+}
+function TuneMenu() {
+  const [, bump] = useState(0);
+  return (
+    <aside className="debug-card">
+      <p className="debug-title">Plane · 5 hides</p>
+      {TUNE_ROWS.map((row) => {
+        const dirty = Math.abs(tune[row.key] - tuneDefaults[row.key]) > row.step / 2;
+        return (
+          <label key={row.key} className={dirty ? "debug-row is-dirty" : "debug-row"}>
+            <span>{row.label}</span>
+            <span>{Number(tune[row.key].toFixed(2))}</span>
+            <input
+              type="range"
+              min={row.min}
+              max={row.max}
+              step={row.step}
+              value={tune[row.key]}
+              onInput={(event) => {
+                const next = Number(event.currentTarget.value);
+                tune[row.key] = next;
+                saveTune();
+                bump((n) => n + 1);
+              }}
+            />
+          </label>
+        );
+      })}
+      <button
+        type="button"
+        className="btn btn-ghost debug-reset"
+        onClick={() => {
+          resetTune();
+          bump((n) => n + 1);
+        }}
+      >
+        Reset
+      </button>
+    </aside>
+  );
+}
+
+function clock(seconds: number) {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const rem = safe - mins * 60;
+  const tenths = rem.toFixed(1).padStart(4, "0");
+  return mins > 0 ? `${mins}:${tenths}` : `${rem.toFixed(1)}s`;
+}
+
+function hold(
+  key: "port" | "starboard" | "ahead" | "astern" | "pull" | "push" | "gun" | "bomb",
+  down: boolean,
+) {
+  touch[key] = down;
+}
+
+export function Overlay() {
+  const [started, setStarted] = useState(() => ship.started);
+  const [best, setBest] = useState(0);
+  const [name, setName] = useState(ship.name);
+  const [snap, setSnap] = useState<Snap>(() => readSnap());
+  const [debug, setDebug] = useState(false);
+  const [stats, setStats] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setDebug(debugOpen);
+    window.addEventListener("keel-debug", sync);
+    return () => window.removeEventListener("keel-debug", sync);
+  }, []);
+
+  useEffect(() => {
+    const sync = () => setStats(statsOpen);
+    window.addEventListener("keel-stats", sync);
+    return () => window.removeEventListener("keel-stats", sync);
+  }, []);
+
+  useEffect(() => {
+    setBest(readBest());
+  }, []);
+
+  useEffect(() => {
+    if (!started) return;
+    const id = window.setInterval(() => setSnap(readSnap()), 100);
+    const focus = window.setTimeout(focusHelm, 0);
+    return () => {
+      window.clearInterval(id);
+      window.clearTimeout(focus);
+    };
+  }, [started]);
+
+  useEffect(() => {
+    if (!started || !snap.over || snap.score <= best) return;
+    storeBest(snap.score);
+    setBest(snap.score);
+  }, [started, snap.over, snap.score, best]);
+
+  const begin = () => {
+    if (ship.started) {
+      setStarted(true);
+      return;
+    }
+    const trimmed = name.trim().slice(0, 18);
+    ship.name = trimmed || ship.name;
+    savePlayerName(ship.name);
+    ship.pendingDrop = true;
+    ship.started = true;
+    setStarted(true);
+    startEngine();
+    acknowledgeHeld();
+    window.setTimeout(focusHelm, 0);
+  };
+
+  useEffect(() => {
+    if (started) return;
+    const button = document.querySelector<HTMLButtonElement>("button.play-btn");
+    const start = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      begin();
+    };
+    button?.addEventListener("pointerdown", start);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      begin();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      button?.removeEventListener("pointerdown", start);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [started, name]);
+
+  const heading = String(Math.round(snap.heading)).padStart(3, "0");
+  const knots = `${snap.knots < 0 ? "−" : ""}${Math.abs(snap.knots).toFixed(1)}`;
+  const order =
+    snap.throttle > 0.08 ? "Ahead" : snap.throttle < -0.08 ? "Astern" : "Stop";
+
+  return (
+    <div className="overlay">
+      {!started ? (
+        <div className="scrim">
+          <section className="panel">
+            <p className="kicker">CVN-{ship.hull}</p>
+            <h1 className="title">Ship-Wrekt</h1>
+            <label className="field-label" htmlFor="ship-name">
+              Ship name
+            </label>
+            <input
+              id="ship-name"
+              className="field"
+              value={name}
+              maxLength={18}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                begin();
+              }}
+            />
+            <button type="button" className="btn btn-primary play-btn" onClick={begin}>
+              Deploy carrier
+            </button>
+            <p className="legend legend-inline">
+              W = Ahead · S = Astern · A = Left · D = Right · J = Anti-Air · K = Mine · L = Boost · I = Torpedo · Space = Launch
+            </p>
+          </section>
+        </div>
+      ) : snap.over ? (
+        <div className="scrim">
+          <section className="panel" role="status">
+            <p className="kicker">Over the edge</p>
+            <p className="kicker">Time alive</p>
+            <h2 className="title">{clock(snap.score)}</h2>
+            <ul className="key-list">
+              <li>
+                <span>Dealt</span>
+                {Math.round(snap.dealt)}
+              </li>
+              <li>
+                <span>Taken</span>
+                {Math.round(snap.taken)}
+              </li>
+            </ul>
+            <p className="lede">
+              {snap.score > 0 && snap.score >= best ? "New best. " : best > 0 ? `Best ${clock(best)}. ` : ""}
+              R = Again
+            </p>
+          </section>
+        </div>
+      ) : (
+        <>
+          <div className="hud">
+            <p className="kicker">
+              <Compass size={14} strokeWidth={2} aria-hidden="true" />
+              {snap.flying ? "Aloft" : snap.name}
+            </p>
+            <p className="readout">
+              {snap.flying ? Math.ceil(snap.left).toString() : knots}
+            </p>
+            <p className="unit">{snap.flying ? "seconds left" : `knots · ${order}`}</p>
+            <p className="meta">
+              {snap.flying
+                ? `Jet ${Math.max(0, snap.jet)} · Space returns`
+                : snap.launch > 0.05
+                  ? `Launch ${snap.launch.toFixed(1)}s`
+                  : snap.mine > 0.05
+                    ? `Mine ${snap.mine.toFixed(1)}s · HDG ${heading}`
+                    : `Mine ready · HDG ${heading}`}
+            </p>
+            <div className="hull" aria-label="Hull">
+              <span
+                className="hull-fill"
+                style={{
+                  transform: `scaleX(${Math.max(0.04, snap.hp / Math.max(1, snap.maxHp))})`,
+                  background: hullColor(snap.hp / Math.max(1, snap.maxHp)),
+                }}
+              />
+            </div>
+            <div className="meter" aria-hidden="true">
+              <span
+                className="meter-fill"
+                style={{ transform: `scaleX(${Math.max(0.04, Math.abs(snap.throttle))})` }}
+              />
+            </div>
+            <div className="rudder" aria-hidden="true">
+              <span
+                className="needle"
+                style={{ transform: `rotate(${(-snap.rudder * 34).toFixed(1)}deg)` }}
+              />
+            </div>
+          </div>
+          <aside className="board" aria-label="Other carriers">
+            <p className="kicker">On the sea</p>
+            <ul>
+              <li className="board-you">
+                <span>{snap.name}</span>
+                <span>{Math.ceil(snap.hp)}</span>
+                <span className="board-track" aria-hidden="true">
+                  <span
+                    style={{
+                      transform: `scaleX(${Math.max(0.04, snap.hp / Math.max(1, snap.maxHp))})`,
+                      background: hullColor(snap.hp / Math.max(1, snap.maxHp)),
+                    }}
+                  />
+                </span>
+              </li>
+              {snap.others.map((peer) => (
+                <li key={peer.id}>
+                  <span>{peer.name}</span>
+                  <span>{peer.hp <= 0 ? "sunk" : `${peer.meters} m`}</span>
+                  <span className="board-track" aria-hidden="true">
+                    <span
+                      style={{
+                        transform: `scaleX(${Math.max(0.04, peer.hp / Math.max(1, peer.maxHp))})`,
+                        background: hullColor(peer.hp / Math.max(1, peer.maxHp)),
+                      }}
+                    />
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="radar" aria-hidden="true">
+              <span className="blip blip-you" />
+              {snap.others.map((peer) => (
+                <span
+                  key={peer.id}
+                  className="blip"
+                  style={{ transform: `translate(${peer.bx.toFixed(1)}px, ${peer.by.toFixed(1)}px)` }}
+                />
+              ))}
+            </div>
+          </aside>
+          {snap.sinking ? (
+            <section className="panel sink-card" role="status">
+              <p className="kicker">Sunk by {snap.sunkBy}</p>
+              <ul className="key-list">
+                <li className="sink-time">
+                  <span>Time survived</span>
+                  {clock(snap.lived)}
+                </li>
+                <li className="sink-kills">
+                  <span>Kills</span>
+                  {snap.killCount}
+                </li>
+                <li className="sink-damage">
+                  <span>Dealt</span>
+                  {Math.round(snap.dealt)}
+                </li>
+                <li className="sink-damage">
+                  <span>Taken</span>
+                  {Math.round(snap.taken)}
+                </li>
+                <li className="sink-first">
+                  <span>1st</span>
+                  {snap.sunkFirst} {snap.sunkFirstPct}%
+                </li>
+                <li className="sink-second">
+                  <span>2nd</span>
+                  {snap.sunkSecond}
+                  {snap.sunkSecond === "—" ? "" : ` ${snap.sunkSecondPct}%`}
+                </li>
+              </ul>
+              <p className="lede">R = Again</p>
+            </section>
+          ) : null}
+          <div className="kill-feed">
+            {snap.planes.map((note) => (
+              <p
+                key={`plane-${note.id}`}
+                className="kill-note"
+                style={{ opacity: note.age < 3 ? 1 : Math.max(0, 1 - (note.age - 3) / 1.4) }}
+              >
+                {note.line}
+              </p>
+            ))}
+            {snap.kills.map((note) => (
+              <p
+                key={note.id}
+                className="kill-note"
+                style={{ opacity: note.age < 3 ? 1 : Math.max(0, 1 - (note.age - 3) / 1.4) }}
+              >
+                {note.killer} killed:
+                <br />
+                1st {note.firstName} {note.first}%
+                <br />
+                2nd {note.secondName}
+                {note.secondName === "—" ? "" : ` ${note.second}%`}
+              </p>
+            ))}
+          </div>
+          {started ? <Online name={ship.name} /> : null}
+          {started && snap.seat === "queue" ? (
+            <section className="queue-card">
+              <p className="kicker">Queue</p>
+              <h2>{snap.ahead === 0 ? "Next up" : `${snap.ahead} ahead`}</h2>
+              <p className="lede">Watching {snap.watching || "the fight"}</p>
+              <div className="queue-row">
+                {snap.seats.map((seat, index) => (
+                  <button
+                    key={`${seat}-${index}`}
+                    type="button"
+                    className={index === snap.watch ? "btn btn-primary" : "btn btn-ghost"}
+                    onClick={() => {
+                      lobby.watch = index;
+                    }}
+                  >
+                    {index + 1} {seat}
+                  </button>
+                ))}
+              </div>
+              <p className="lede">1 2 3 switch camera</p>
+            </section>
+          ) : null}
+          {started && snap.seat !== "queue" ? <Stick /> : null}
+          {started && snap.seat !== "queue" ? (
+            <div className="side-dock">
+              <div
+                className={`jet-timer${
+                  (snap.flying ? snap.left / tune.flight : snap.launch > 0 ? 1 - snap.launch / LAUNCH_COOLDOWN : 1) >=
+                  0.995
+                    ? " is-full"
+                    : ""
+                }`}
+                aria-label="Launch"
+                style={{
+                  ["--jet" as string]: `${
+                    snap.flying ? snap.left / tune.flight : snap.launch > 0 ? 1 - snap.launch / LAUNCH_COOLDOWN : 1
+                  }turn`,
+                }}
+              >
+                <span className="jet-timer-ring" />
+                {snap.flying ? (
+                  <svg className="jet-timer-mark" viewBox="0 0 72 36" aria-hidden="true">
+                    <path
+                      fill="#d7dde4"
+                      stroke="#1a0908"
+                      strokeWidth="1.6"
+                      strokeLinejoin="round"
+                      d="M4 18 16 7h40l12 9v4L56 29H16Z"
+                    />
+                    <path
+                      fill="#b7c2cb"
+                      stroke="#1a0908"
+                      strokeWidth="1.2"
+                      strokeLinejoin="round"
+                      d="M24 20 46 29h10l6-5v-3Z"
+                    />
+                    <rect x="46" y="8" width="9" height="8" rx="1" fill="#8e99a4" stroke="#1a0908" strokeWidth="1.2" />
+                    <path stroke="#1a0908" strokeWidth="1" d="M20 16h18" />
+                  </svg>
+                ) : (
+                  <img className="jet-timer-mark" src="/jet-icon.png" alt="" />
+                )}
+              </div>
+              <div className="helm-row">
+                <div className="dial-col">
+                  {snap.flying ? null : (
+                    <button
+                      type="button"
+                      className="aa-pad is-full"
+                      aria-label="Anti-air"
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                        touch.gun = true;
+                      }}
+                      onPointerUp={() => {
+                        touch.gun = false;
+                      }}
+                      onPointerCancel={() => {
+                        touch.gun = false;
+                      }}
+                    >
+                      <span className="aa-pad-ring" />
+                      <svg className="aa-pad-mark" viewBox="0 0 32 32" aria-hidden="true">
+                        <path d="M10 24V14" />
+                        <path d="M16 24V12" />
+                        <path d="M10 12V7" />
+                        <path d="M16 10V5" />
+                        <path d="M7 24h12" />
+                      </svg>
+                    </button>
+                  )}
+                  <div
+                    className={`torpedo-timer${snap.torpedo > 0 ? "" : " is-full"}`}
+                    aria-label={snap.flying ? "Bomb" : "Torpedo"}
+                    style={{
+                      ["--fish" as string]: `${snap.torpedo > 0 ? 1 - snap.torpedo / TORPEDO_RELOAD : 1}turn`,
+                    }}
+                  >
+                    <span className="torpedo-timer-ring" />
+                    {snap.flying ? (
+                      <svg className="torpedo-timer-mark" viewBox="0 0 32 32" aria-hidden="true">
+                        <path
+                          fill="#1a0908"
+                          d="M16 3.2c2.4 0 4.2 4.4 4.2 9.4 0 3.1-1.1 5.5-2.1 6.6V22h3.4l1.3 3.4H9.2L10.5 22h3.4v-2.8c-1-1.1-2.1-3.5-2.1-6.6 0-5 1.8-9.4 4.2-9.4z"
+                        />
+                        <path fill="#c45c18" d="M13.6 9.2h4.8v1.6h-4.8z" />
+                        <path stroke="#1a0908" strokeWidth="1.4" strokeLinecap="round" d="M11 27.2h10" />
+                      </svg>
+                    ) : (
+                      <svg className="torpedo-timer-mark" viewBox="0 0 64 28" aria-hidden="true">
+                        <path
+                          fill="#ff3a2a"
+                          stroke="#1a0908"
+                          strokeWidth="1.4"
+                          strokeLinejoin="round"
+                          d="M10 14c0-4 6-6 12-6h22l6-5 2 5h4l4-3v8l-4-3h-4l-2 5-6-5H22c-6 0-12-2-12-6z"
+                        />
+                      </svg>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className={`mine-pad${snap.mine > 0 ? "" : " is-full"}`}
+                    aria-label={snap.flying ? "Gun" : "Mine"}
+                    style={{
+                      ["--mine" as string]: `${snap.mine > 0 ? 1 - snap.mine / MINE_RELOAD : 1}turn`,
+                    }}
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      touch.bomb = true;
+                    }}
+                    onPointerUp={() => {
+                      touch.bomb = false;
+                    }}
+                    onPointerCancel={() => {
+                      touch.bomb = false;
+                    }}
+                  >
+                    <span className="mine-pad-ring" />
+                    {snap.flying ? (
+                      <svg className="mine-pad-mark gun-mark" viewBox="0 0 32 32" aria-hidden="true">
+                        <path d="M5 25.5 13 17.5" />
+                        <path d="M9 27.5 17 19.5" />
+                        <path d="M13 29.5 21 21.5" />
+                        <ellipse cx="15.2" cy="15.2" rx="2.3" ry="1.15" transform="rotate(-45 15.2 15.2)" />
+                        <ellipse cx="19.2" cy="17.2" rx="2.3" ry="1.15" transform="rotate(-45 19.2 17.2)" />
+                        <ellipse cx="23.2" cy="19.2" rx="2.3" ry="1.15" transform="rotate(-45 23.2 19.2)" />
+                      </svg>
+                    ) : (
+                      <svg className="mine-pad-mark" viewBox="0 0 32 32" aria-hidden="true">
+                        <circle cx="16" cy="16" r="5.5" />
+                        <path d="M16 4v5M16 23v5M4 16h5M23 16h5M7 7l3.5 3.5M21.5 21.5L25 25M25 7l-3.5 3.5M10.5 21.5L7 25" />
+                      </svg>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className={`boost-pad${snap.boost >= 0.995 ? " is-full" : ""}`}
+                    aria-label="Boost"
+                    style={{ ["--boost" as string]: `${snap.boost}turn` }}
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      touch.boost = true;
+                    }}
+                    onPointerUp={() => {
+                      touch.boost = false;
+                    }}
+                    onPointerCancel={() => {
+                      touch.boost = false;
+                    }}
+                  >
+                    <span className="boost-pad-ring" />
+                    <svg className="boost-pad-mark" viewBox="0 0 32 32" aria-hidden="true">
+                      <path d="M8 18 L16 10 L24 18" />
+                      <path d="M8 24 L16 16 L24 24" />
+                    </svg>
+                  </button>
+                </div>
+                <div className="boost-tank" aria-label="Boost">
+                  <span className="boost-tank-fill" style={{ transform: `scaleY(${snap.boost})` }} />
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {debug ? <TuneMenu /> : null}
+          {stats ? <StatsMenu /> : null}
+          <p className="legend">
+            {snap.sinking
+              ? "R = Again"
+              : snap.flying
+                ? "W = Dive · S = Climb · A = Left · D = Right · J = Gun · K = Bomb · L = Boost · Space = Return · 5 = Tune · 6 = Stats"
+                : "W = Ahead · S = Astern · A = Left · D = Right · J = Anti-Air · K = Mine · L = Boost · I = Torpedo · Space = Launch · 5 = Tune · 6 = Stats"}
+          </p>
+          {snap.flying ? (
+            <div className="touch-bar">
+              <HoldButton label="Dive" code="pull" latch />
+              <HoldButton label="Climb" code="push" latch />
+              <HoldButton label="Port" code="port" latch />
+              <HoldButton label="Stbd" code="starboard" latch />
+              <HoldButton label="Gun" code="gun" />
+              <HoldButton label="Bomb" code="bomb" />
+              <button type="button" className="btn btn-ghost" onClick={() => requestLaunch()}>
+                Return
+              </button>
+            </div>
+          ) : (
+            <div className="touch-bar">
+              <HoldButton label="Port" code="port" latch />
+              <HoldButton label="Astern" code="astern" latch />
+              <HoldButton label="Ahead" code="ahead" latch />
+              <HoldButton label="Stbd" code="starboard" latch />
+              <HoldButton label="AA" code="gun" />
+              <HoldButton label="Mine" code="bomb" />
+              <button type="button" className="btn btn-ghost" onClick={() => requestLaunch()}>
+                Launch
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  ship.bridge = !ship.bridge;
+                  setSnap(readSnap());
+                }}
+              >
+                View
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => requestReset()}>
+                Reset
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Stick() {
+  const base = useRef<HTMLDivElement>(null);
+  const knob = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    const tick = () => {
+      const node = base.current;
+      const mark = knob.current;
+      if (node && mark) {
+        const max = node.clientWidth * 0.34;
+        const axes = inputAxes();
+        mark.style.transform = `translate(${axes.x * max}px, ${axes.y * max}px)`;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const place = (clientX: number, clientY: number) => {
+    const node = base.current;
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    const max = rect.width * 0.34;
+    let dx = clientX - (rect.left + rect.width / 2);
+    let dy = clientY - (rect.top + rect.height / 2);
+    const len = Math.hypot(dx, dy) || 1;
+    if (len > max) {
+      dx = (dx / len) * max;
+      dy = (dy / len) * max;
+    }
+    stick.x = dx / max;
+    stick.y = dy / max;
+  };
+  const clear = () => {
+    stick.x = 0;
+    stick.y = 0;
+  };
+  return (
+    <div
+      className="stick"
+      ref={base}
+      aria-label="Stick"
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        place(event.clientX, event.clientY);
+      }}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        place(event.clientX, event.clientY);
+      }}
+      onPointerUp={clear}
+      onPointerCancel={clear}
+    >
+      <span className="stick-knob" ref={knob} />
+    </div>
+  );
+}
+
+function HoldButton({
+  label,
+  code,
+  latch = false,
+}: {
+  label: string;
+  code: "port" | "starboard" | "ahead" | "astern" | "pull" | "push" | "gun" | "bomb";
+  latch?: boolean;
+}) {
+  const on = touch[code];
+  return (
+    <button
+      type="button"
+      className={on ? "btn btn-primary" : "btn btn-ghost"}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        if (latch) {
+          const next = !touch[code];
+          if (code === "ahead" || code === "astern") {
+            touch.ahead = false;
+            touch.astern = false;
+          }
+          if (code === "port" || code === "starboard" || code === "pull" || code === "push") {
+            if (code === "port" || code === "starboard") {
+              touch.port = false;
+              touch.starboard = false;
+            }
+            if (code === "pull" || code === "push") {
+              touch.pull = false;
+              touch.push = false;
+            }
+          }
+          touch[code] = next;
+          return;
+        }
+        event.currentTarget.setPointerCapture(event.pointerId);
+        hold(code, true);
+        window.setTimeout(() => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) hold(code, false);
+        }, 220);
+      }}
+      onPointerUp={() => {
+        if (!latch) hold(code, false);
+      }}
+      onPointerCancel={() => {
+        if (!latch) hold(code, false);
+      }}
+    >
+      {label}
+    </button>
+  );
+}

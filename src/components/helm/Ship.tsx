@@ -1,0 +1,1417 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
+import {
+  CuboidCollider,
+  RigidBody,
+  type RapierRigidBody,
+} from "@react-three/rapier";
+import * as THREE from "three";
+import { mixFalls, mixTorpedoAlarm, playBomb, playFallSplash, playFire, playGun, playLaunch, playMine, playStrike, playTorpedo } from "@/game/audio";
+import { consumeEdges, readControls, touch } from "@/game/input";
+import { peers, resolveRams, sorties, type Sortie } from "@/game/peers";
+import {
+  AA_RANGE,
+  BOOST_BURN,
+  BOOST_COOLDOWN,
+  BOOST_REFILL,
+  JET_HP,
+  LAUNCH_COOLDOWN,
+  MINE_DAMAGE,
+  MINE_RELOAD,
+  TORPEDO_DAMAGE,
+  TORPEDO_RELOAD,
+  WORLD_R,
+  bombs,
+  clearFlight,
+  clearMines,
+  clearOwnedMines,
+  clearTorpedoes,
+  flightScale,
+  hurtPeer,
+  hurtPlayer,
+  layMine,
+  launchTorpedo,
+  mines,
+  notePlaneDown,
+  rafts,
+  resetRun,
+  rounds,
+  run,
+  separatedPoint,
+  ship,
+  shot,
+  spawnMote,
+  splashes,
+  steerRate,
+  stepKills,
+  torpedoes,
+  tune,
+  turnPace,
+  wreck,
+} from "@/game/sim";
+import { lobby } from "@/game/lobby";
+import { sea, selfShip } from "@/game/sea";
+import { waveHeight, waveVelocityY } from "@/game/waves";
+import { CARRIER_BOXES, buildCarrier, jetTouchesCarrier } from "@/components/helm/parts";
+import { DeckJets, RunwayLights } from "@/components/helm/phantom";
+import { HullBar, HullFire } from "@/components/helm/Stage";
+
+const BUOY_POINTS: ReadonlyArray<readonly [number, number, number]> = [
+  [0, -1.9, -11],
+  [0, -1.9, -4],
+  [0, -1.9, 4],
+  [0, -1.9, 11],
+  [-3.1, -1.9, -5],
+  [3.1, -1.9, -5],
+  [-3.1, -1.9, 6],
+  [3.1, -1.9, 6],
+];
+
+const BUOY_K = 980;
+const BUOY_C = 210;
+const THRUST = 7000;
+const REVERSE = 2800;
+
+function aimNose() {
+  const boost = 1 + (tune.boost - 1) * shot.boostMix;
+  const pace = turnPace(shot.yawRate, shot.pitchRate, boost);
+  const cp = Math.cos(shot.pitch);
+  shot.nx = -Math.sin(shot.yaw) * cp;
+  shot.ny = Math.sin(shot.pitch);
+  shot.nz = -Math.cos(shot.yaw) * cp;
+  shot.vx = shot.nx * pace;
+  shot.vy = shot.ny * pace;
+  shot.vz = shot.nz * pace;
+}
+
+function stepMotes(dt: number, time: number, px: number, py: number, pz: number) {
+  for (const round of rounds) {
+    if (!round.live) continue;
+    round.vy -= 3 * dt;
+    round.x += round.vx * dt;
+    round.y += round.vy * dt;
+    round.z += round.vz * dt;
+    round.life -= dt;
+    const water = waveHeight(round.x, round.z, time);
+    if (round.life <= 0 || round.y <= water) {
+      if (round.y <= water) spawnMote(splashes, round.x, water, round.z, 0, 0, 0, 0.45);
+      round.live = false;
+      continue;
+    }
+    if (round.lethal) {
+      let home: Sortie | null = null;
+      let homeD = 20;
+      for (const sortie of sorties) {
+        if (!sortie.live) continue;
+        const dist = Math.hypot(sortie.x - round.x, sortie.y - round.y, sortie.z - round.z);
+        if (dist < homeD) {
+          home = sortie;
+          homeD = dist;
+        }
+      }
+      if (home) {
+        if (homeD < 4.2) {
+          home.hp -= round.chip || 4;
+          playStrike(1.9);
+          if (home.hp <= 0) crashJet(home, time, ship.name);
+          round.live = false;
+          continue;
+        }
+        if (homeD < 18) {
+          const dx = home.x - round.x;
+          const dy = home.y - round.y;
+          const dz = home.z - round.z;
+          const len = Math.hypot(dx, dy, dz) || 1;
+          round.vx = (dx / len) * 170;
+          round.vy = (dy / len) * 170;
+          round.vz = (dz / len) * 170;
+        }
+      }
+      continue;
+    }
+    if (!round.foe) {
+      let spent = false;
+      for (const peer of peers) {
+        if (peer.hp <= 0) continue;
+        const deck = waveHeight(peer.x, peer.z, time) + 1.55;
+        const gunHit =
+          round.chip > 0
+            ? looseHull(round.x, round.y, round.z, peer.x, deck, peer.z, peer.fx, peer.fz, peer.rx, peer.rz)
+            : roundTouchesHull(round, dt, peer.x, deck, peer.z, peer.fx, peer.fz, peer.rx, peer.rz);
+        if (gunHit) {
+          hurtPeer(peer, tune.gunDamage, round.owner || ship.name);
+          playStrike(0.55);
+          spent = true;
+          break;
+        }
+      }
+      if (!spent && round.chip > 0) {
+        for (const sortie of sorties) {
+          if (!sortie.live) continue;
+          if (Math.hypot(sortie.x - round.x, sortie.y - round.y, sortie.z - round.z) < 3.4) {
+            sortie.hp -= round.chip;
+            playStrike(1.9);
+            if (sortie.hp <= 0) crashJet(sortie, time, round.owner || ship.name);
+            spent = true;
+            break;
+          }
+        }
+      }
+      if (spent) round.live = false;
+    } else if (roundTouchesHull(round, dt, px, py, pz, ship.fx, ship.fz, ship.rx, ship.rz)) {
+      hurtPlayer(tune.gunDamage, round.owner || "Sea");
+      playStrike();
+      round.live = false;
+    }
+  }
+  for (const bomb of bombs) {
+    if (!bomb.live) continue;
+    bomb.vy -= 16 * dt;
+    bomb.x += bomb.vx * dt;
+    bomb.y += bomb.vy * dt;
+    bomb.z += bomb.vz * dt;
+    bomb.life -= dt;
+    const water = waveHeight(bomb.x, bomb.z, time);
+    if (bomb.y <= water || bomb.life <= 0) {
+      if (bomb.y <= water) {
+        spawnMote(splashes, bomb.x, water, bomb.z, 0, 0, 0, 1.15);
+        blast(bomb.x, bomb.z, bomb.foe, bomb.owner || (bomb.foe ? "Sea" : ship.name));
+      }
+      bomb.live = false;
+    }
+  }
+  for (const splash of splashes) {
+    if (!splash.live) continue;
+    splash.life -= dt;
+    if (splash.life <= 0) splash.live = false;
+  }
+}
+
+function nearestJet(x: number, y: number, z: number, range: number) {
+  let best: Sortie | null = null;
+  let bestD = range;
+  for (const sortie of sorties) {
+    if (!sortie.live) continue;
+    const dist = Math.hypot(sortie.x - x, sortie.y - y, sortie.z - z);
+    if (dist < bestD) {
+      best = sortie;
+      bestD = dist;
+    }
+  }
+  return best;
+}
+
+function crashJet(sortie: Sortie, time: number, killer: string) {
+  sortie.live = false;
+  sortie.hp = 0;
+  const owner = peers.find((peer) => peer.id === sortie.id);
+  if (owner) owner.launchIn = LAUNCH_COOLDOWN;
+  const water = waveHeight(sortie.x, sortie.z, time);
+  spawnMote(splashes, sortie.x, Math.max(water + 0.2, 0.4), sortie.z, 0, 0, 0, 0.9);
+  notePlaneDown(killer, owner?.name ?? "Jet");
+}
+
+function fireAa(px: number, py: number, pz: number, right: THREE.Vector3, target: Sortie) {
+  const ox = px + right.x * 3.4;
+  const oy = py + 6.2;
+  const oz = pz + right.z * 3.4;
+  let dx = target.x - ox;
+  let dy = target.y - oy;
+  let dz = target.z - oz;
+  let len = Math.hypot(dx, dy, dz) || 1;
+  dx /= len;
+  dy /= len;
+  dz /= len;
+  const lethal = Math.random() < 0.1;
+  if (!lethal) {
+    const kick = 0.32 + Math.random() * 0.28;
+    const sign = Math.random() < 0.5 ? 1 : -1;
+    const sideX = -dz * sign * kick;
+    const sideZ = dx * sign * kick;
+    dx += sideX;
+    dz += sideZ;
+    dy += (Math.random() - 0.5) * 0.16;
+    len = Math.hypot(dx, dy, dz) || 1;
+    dx /= len;
+    dy /= len;
+    dz /= len;
+  }
+  const speed = 170;
+  spawnMote(
+    rounds,
+    ox + dx * 2,
+    oy + dy * 2,
+    oz + dz * 2,
+    dx * speed,
+    dy * speed,
+    dz * speed,
+    1.15,
+    false,
+    lethal,
+    ship.name,
+    4,
+  );
+}
+
+const SHIP_BOXES = CARRIER_BOXES;
+
+function strikeHull(time: number, dt: number) {
+  if (
+    jetTouchesCarrier(
+      shot.x,
+      shot.y,
+      shot.z,
+      shot.nx,
+      shot.ny,
+      shot.nz,
+      shot.roll,
+      shot.vx,
+      shot.vy,
+      shot.vz,
+      dt,
+      ship.x,
+      ship.y,
+      ship.z,
+      ship.fx,
+      ship.fz,
+      ship.rx,
+      ship.rz,
+    )
+  ) {
+    hurtPlayer(25, ship.name);
+    return ship.name;
+  }
+  for (const peer of peers) {
+    if (peer.hp <= 0) continue;
+    const deck = waveHeight(peer.x, peer.z, time) + 1.55;
+    if (
+      jetTouchesCarrier(
+        shot.x,
+        shot.y,
+        shot.z,
+        shot.nx,
+        shot.ny,
+        shot.nz,
+        shot.roll,
+        shot.vx,
+        shot.vy,
+        shot.vz,
+        dt,
+        peer.x,
+        deck,
+        peer.z,
+        peer.fx,
+        peer.fz,
+        peer.rx,
+        peer.rz,
+      )
+    ) {
+      hurtPeer(peer, 25, ship.name);
+      return peer.name;
+    }
+  }
+  return "";
+}
+
+function looseHull(
+  x: number,
+  y: number,
+  z: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  fx: number,
+  fz: number,
+  rx: number,
+  rz: number,
+) {
+  if (Math.abs(y - cy) > 16) return false;
+  const dx = x - cx;
+  const dz = z - cz;
+  const along = dx * fx + dz * fz;
+  const beam = dx * rx + dz * rz;
+  return Math.abs(along) < 16 && Math.abs(beam) < 6.2;
+}
+
+function roundTouchesHull(
+  round: { x: number; y: number; z: number; vx: number; vy: number; vz: number },
+  dt: number,
+  ox: number,
+  oy: number,
+  oz: number,
+  fx: number,
+  fz: number,
+  rx: number,
+  rz: number,
+) {
+  const span = Math.hypot(round.vx, round.vy, round.vz) || 1;
+  const ix = round.vx / span;
+  const iy = round.vy / span;
+  const iz = round.vz / span;
+  const tip = 1.8 * tune.bullet;
+  const x1 = round.x + ix * tip;
+  const y1 = round.y + iy * tip;
+  const z1 = round.z + iz * tip;
+  const x0 = round.x - ix * tip - round.vx * dt;
+  const y0 = round.y - iy * tip - round.vy * dt;
+  const z0 = round.z - iz * tip - round.vz * dt;
+  const local = (x: number, y: number, z: number) => {
+    const dx = x - ox;
+    const dz = z - oz;
+    return [dx * rx + dz * rz, y - oy, -(dx * fx + dz * fz)] as const;
+  };
+  const a = local(x0, y0, z0);
+  const b = local(x1, y1, z1);
+  const clip = (origin: number, delta: number, min: number, max: number, range: { t0: number; t1: number }) => {
+    if (Math.abs(delta) < 1e-8) return origin >= min && origin <= max;
+    let tA = (min - origin) / delta;
+    let tB = (max - origin) / delta;
+    if (tA > tB) {
+      const swap = tA;
+      tA = tB;
+      tB = swap;
+    }
+    range.t0 = Math.max(range.t0, tA);
+    range.t1 = Math.min(range.t1, tB);
+    return range.t0 <= range.t1;
+  };
+  for (const box of SHIP_BOXES) {
+    const range = { t0: 0, t1: 1 };
+    if (!clip(a[0], b[0] - a[0], box[0], box[1], range)) continue;
+    if (!clip(a[1], b[1] - a[1], box[2], box[3], range)) continue;
+    if (!clip(a[2], b[2] - a[2], box[4], box[5], range)) continue;
+    return true;
+  }
+  return false;
+}
+
+function blast(x: number, z: number, foe: boolean, owner: string) {
+  const hit = (cx: number, cz: number, apply: (amount: number) => void) => {
+    const dist = Math.hypot(cx - x, cz - z);
+    const radius = tune.bombRadius;
+    if (dist < radius) apply(tune.bombDamage * (1 - dist / radius));
+  };
+  if (foe) {
+    hit(ship.x, ship.z, (amount) => {
+      if (amount <= 0) return;
+      hurtPlayer(amount, owner);
+      notePlaneDown(owner, ship.name, `${owner} hit ${ship.name} with a bomb`);
+    });
+  } else {
+    for (const peer of peers) {
+      if (peer.hp <= 0) continue;
+      hit(peer.x, peer.z, (amount) => {
+        if (amount <= 0) return;
+        hurtPeer(peer, amount, owner);
+        notePlaneDown(owner, peer.name, `${owner} hit ${peer.name} with a bomb`);
+      });
+    }
+  }
+}
+
+function insideShip(
+  x: number,
+  y: number,
+  z: number,
+  ox: number,
+  oy: number,
+  oz: number,
+  fx: number,
+  fz: number,
+  rx: number,
+  rz: number,
+) {
+  const dx = x - ox;
+  const dz = z - oz;
+  if (dx * dx + dz * dz > 42 * 42) return false;
+  const beam = dx * rx + dz * rz;
+  const rise = y - oy;
+  const along = -(dx * fx + dz * fz);
+  for (const box of CARRIER_BOXES) {
+    if (beam < box[0] || beam > box[1]) continue;
+    if (rise < box[2] || rise > box[3]) continue;
+    if (along < box[4] || along > box[5]) continue;
+    return true;
+  }
+  return false;
+}
+
+function stepTorpedoes(dt: number, time: number) {
+  for (const fish of torpedoes) {
+    if (!fish.live) continue;
+    const x0 = fish.x;
+    const z0 = fish.z;
+    fish.x += fish.vx * dt;
+    fish.z += fish.vz * dt;
+    fish.y = waveHeight(fish.x, fish.z, time) + 0.35;
+    if (Math.hypot(fish.x, fish.z) > WORLD_R) {
+      fish.live = false;
+      spawnMote(splashes, fish.x, fish.y, fish.z, 0, 1.4, 0, 0.7);
+      continue;
+    }
+    const samples: Array<readonly [number, number]> = [
+      [fish.x, fish.z],
+      [(x0 + fish.x) * 0.5, (z0 + fish.z) * 0.5],
+    ];
+    const strike = (
+      ox: number,
+      oy: number,
+      oz: number,
+      fx: number,
+      fz: number,
+      rx: number,
+      rz: number,
+    ) => samples.some(([x, z]) => insideShip(x, oy, z, ox, oy, oz, fx, fz, rx, rz));
+    const clearOfPlayer = fish.owner !== ship.name || Math.hypot(fish.x - ship.x, fish.z - ship.z) > 30;
+    if (clearOfPlayer && strike(ship.x, ship.y, ship.z, ship.fx, ship.fz, ship.rx, ship.rz)) {
+      const owner = fish.owner || ship.name;
+      hurtPlayer(TORPEDO_DAMAGE, owner);
+      notePlaneDown(owner, ship.name, `${owner} hit ${ship.name} with a torpedo`);
+      playStrike();
+      spawnMote(splashes, fish.x, fish.y, fish.z, 0, 2.2, 0, 1);
+      fish.live = false;
+      continue;
+    }
+    for (const peer of peers) {
+      if (peer.hp <= 0) continue;
+      const deck = waveHeight(peer.x, peer.z, time) + 1.55;
+      if (!strike(peer.x, deck, peer.z, peer.fx, peer.fz, peer.rx, peer.rz)) continue;
+      const owner = fish.owner || ship.name;
+      hurtPeer(peer, TORPEDO_DAMAGE, owner);
+      notePlaneDown(owner, peer.name, `${owner} hit ${peer.name} with a torpedo`);
+      playStrike(0.7);
+      spawnMote(splashes, fish.x, fish.y, fish.z, 0, 2.2, 0, 1);
+      fish.live = false;
+      break;
+    }
+  }
+  const threat = torpedoes.some(
+    (fish) =>
+      fish.live &&
+      fish.owner !== ship.name &&
+      Math.hypot(fish.x - ship.x, fish.z - ship.z) < 96,
+  );
+  mixTorpedoAlarm(threat, time);
+}
+
+function stepMines(
+  dt: number,
+  time: number,
+  px: number,
+  pz: number,
+  fx: number,
+  fz: number,
+  rx: number,
+  rz: number,
+) {
+  for (const mine of mines) {
+    if (!mine.live) continue;
+    mine.age += dt;
+    if (mine.age < 0.85) continue;
+    let hit = false;
+    const dx = mine.x - px;
+    const dz = mine.z - pz;
+    const localX = dx * rx + dz * rz;
+    const localZ = -(dx * fx + dz * fz);
+    let victim = "";
+    if (Math.abs(localX) < 5.4 && localZ > -14.8 && localZ < 15.4) {
+      victim = ship.name;
+      hurtPlayer(MINE_DAMAGE, mine.owner || ship.name);
+      hit = true;
+    }
+    if (!hit) {
+      for (const peer of peers) {
+        if (peer.hp <= 0) continue;
+        if (Math.hypot(peer.x - mine.x, peer.z - mine.z) < 7.4) {
+          victim = peer.name;
+          hurtPeer(peer, MINE_DAMAGE, mine.owner || ship.name);
+          hit = true;
+          break;
+        }
+      }
+    }
+    if (!hit || !victim) continue;
+    mine.live = false;
+    const y = waveHeight(mine.x, mine.z, time);
+    spawnMote(splashes, mine.x, y, mine.z, 0, 0, 0, 1.15);
+    const layer = mine.owner || ship.name;
+    if (victim === layer) {
+      notePlaneDown(victim, victim, `${victim} ran into their own mine`);
+      playMine();
+    } else playBomb();
+  }
+}
+
+const quat = new THREE.Quaternion();
+const forward = new THREE.Vector3();
+const right = new THREE.Vector3();
+const up = new THREE.Vector3();
+const origin = new THREE.Vector3();
+const local = new THREE.Vector3();
+const world = new THREE.Vector3();
+const offset = new THREE.Vector3();
+const impulse = { x: 0, y: 0, z: 0 };
+const at = { x: 0, y: 0, z: 0 };
+const torque = { x: 0, y: 0, z: 0 };
+
+function paintTag(canvas: HTMLCanvasElement, name: string) {
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.clearRect(0, 0, 512, 128);
+  context.fillStyle = "rgba(18, 72, 46, 0.88)";
+  context.beginPath();
+  context.roundRect(36, 18, 440, 92, 28);
+  context.fill();
+  context.strokeStyle = "#7dffb2";
+  context.lineWidth = 6;
+  context.stroke();
+  context.fillStyle = "#e9fff2";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.font = "600 54px Arial, sans-serif";
+  context.fillText(name, 256, 48);
+  context.fillStyle = "#b6f5cf";
+  context.font = "500 28px Arial, sans-serif";
+  context.fillText(`CVN-${ship.hull}`, 256, 86);
+}
+
+const tagAnchor = new THREE.Vector3();
+
+function ownTag() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 128;
+  paintTag(canvas, ship.name);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    fog: false,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(14, 3.5, 1);
+  sprite.position.set(0, 12, 4);
+  sprite.renderOrder = 20;
+  sprite.visible = false;
+  sprite.userData.painted = ship.name;
+  return sprite;
+}
+
+function OwnTag() {
+  const tag = useMemo(() => ownTag(), []);
+  useEffect(() => {
+    return () => {
+      tag.material.map?.dispose();
+      tag.material.dispose();
+    };
+  }, [tag]);
+  useFrame(({ camera }) => {
+    const painted = tag.userData.painted as string;
+    if (painted !== ship.name && tag.material.map?.image instanceof HTMLCanvasElement) {
+      paintTag(tag.material.map.image, ship.name);
+      tag.material.map.needsUpdate = true;
+      tag.userData.painted = ship.name;
+    }
+    tag.visible = shot.active;
+    if (!shot.active) {
+      tag.scale.set(14, 3.5, 1);
+      tag.position.y = 12;
+      return;
+    }
+    tag.getWorldPosition(tagAnchor);
+    const grow = THREE.MathUtils.clamp(camera.position.distanceTo(tagAnchor) / 42, 1.6, 10);
+    tag.scale.set(14 * grow, 3.5 * grow, 1);
+    tag.position.y = 7 + 1.75 * grow;
+  });
+  return <primitive object={tag} />;
+}
+
+function dropNearCenter(rb: RapierRigidBody) {
+  const avoid = peers
+    .filter((peer) => peer.hp > 0)
+    .map((peer) => ({ x: peer.x, z: peer.z }));
+  const spot = separatedPoint(avoid);
+  const x = spot.x;
+  const z = spot.z;
+  const yaw = Math.random() * Math.PI * 2;
+  const half = yaw * 0.5;
+  rb.setTranslation({ x, y: 1.6, z }, true);
+  rb.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
+  rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+  rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  ship.throttle = 0;
+  ship.rudder = 0;
+  ship.hp = ship.maxHp;
+  ship.mineWait = 0;
+  ship.torpedoWait = 0;
+  ship.holdSpeed = 0;
+  ship.boost = 1;
+  ship.boosting = false;
+  ship.boostWait = 0;
+  clearFlight();
+  ship.launchWait = 0;
+  clearMines();
+  clearTorpedoes();
+  wreck.sinking = false;
+  wreck.age = 0;
+  resetRun();
+  touch.pull = false;
+  touch.push = false;
+  touch.gun = false;
+  touch.bomb = false;
+  touch.boost = false;
+}
+
+export function Ship() {
+  const body = useRef<RapierRigidBody>(null);
+  const rotor = useRef<THREE.Group>(null);
+  const propPort = useRef<THREE.Group>(null);
+  const propStbd = useRef<THREE.Group>(null);
+  const rudder = useRef<THREE.Group>(null);
+  const mastLight = useRef<THREE.Mesh>(null);
+  const rimSplash = useRef(0);
+  const lit = useRef(false);
+  const model = useMemo(
+    () => buildCarrier({ hull: ship.hull, name: ship.name.toUpperCase() }),
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      model.hull.dispose();
+      model.deck.dispose();
+      model.stern.dispose();
+      model.steel.dispose();
+      model.dark.dispose();
+      model.stripe.dispose();
+      model.jetBody.dispose();
+      model.jetCanopy.dispose();
+      for (const texture of model.textures) texture.dispose();
+      for (const material of Object.values(model.materials)) material.dispose();
+    };
+  }, [model]);
+
+  useFrame((state, delta) => {
+    const rb = body.current;
+    if (!rb) return;
+    const dt = Math.min(delta, 0.05);
+    if (sea.on) {
+      const me = selfShip();
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      if (!me || sea.seat !== "play") {
+        rb.setTranslation({ x: 0, y: -80, z: 0 }, true);
+        return;
+      }
+      const half = me.yaw * 0.5;
+      rb.setTranslation({ x: me.x, y: 1.6, z: me.z }, true);
+      rb.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
+      return;
+    }
+    if (lobby.seat === "queue") {
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setTranslation({ x: 0, y: -80, z: 0 }, true);
+      return;
+    }
+    const time = state.clock.elapsedTime;
+
+    const tr = rb.translation();
+    const px = tr.x;
+    const py = tr.y;
+    const pz = tr.z;
+    const rot = rb.rotation();
+    quat.set(rot.x, rot.y, rot.z, rot.w);
+    forward.set(0, 0, -1).applyQuaternion(quat);
+    right.set(1, 0, 0).applyQuaternion(quat);
+    up.set(0, 1, 0).applyQuaternion(quat);
+    origin.set(px, py, pz);
+
+    const lv = rb.linvel();
+    const vx = lv.x;
+    const vy = lv.y;
+    const vz = lv.z;
+    const av = rb.angvel();
+    const ax = av.x;
+    const ay = av.y;
+    const az = av.z;
+
+    const dist = Math.hypot(px, pz);
+    const offMap = dist > WORLD_R - 8;
+    if (offMap && ship.started && !run.falling && !run.over && !wreck.sinking) {
+      run.falling = true;
+      run.fallAge = 0;
+      notePlaneDown("Falls", ship.name, `${ship.name} crashed into the falls`);
+      clearOwnedMines(ship.name);
+      run.score = run.aliveTime;
+      clearFlight();
+      playFallSplash();
+      const nx = px / (dist || 1);
+      const nz = pz / (dist || 1);
+      rb.setLinvel({ x: vx * 0.25 + nx * 6, y: -6, z: vz * 0.25 + nz * 6 }, true);
+      rb.applyTorqueImpulse({ x: nz * 14000, y: 0, z: -nx * 14000 }, true);
+      for (let i = 0; i < 6; i++) {
+        const spread = (i - 2.5) * 3.2;
+        spawnMote(
+          splashes,
+          nx * (WORLD_R - 1) + nz * spread,
+          1.2,
+          nz * (WORLD_R - 1) - nx * spread,
+          nx * 8,
+          3 + i,
+          nz * 8,
+          1.1,
+        );
+      }
+    }
+    if (run.falling && !run.over) {
+      run.fallAge += dt;
+      if (run.fallAge > 5) run.over = true;
+    } else if (!run.over && ship.started) {
+      run.aliveTime += dt;
+    }
+    if (run.falling && py < -108) {
+      rb.setTranslation({ x: px, y: -108, z: pz }, true);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+
+    let lift = 0;
+    const onSurface = wreck.sinking && wreck.age < 2.6;
+    if (!run.falling && (!wreck.sinking || onSurface)) {
+      for (const point of BUOY_POINTS) {
+        local.set(point[0], point[1], point[2]);
+        world.copy(local).applyQuaternion(quat).add(origin);
+        const water = waveHeight(world.x, world.z, time);
+        const depth = water - world.y;
+        // A soft waterline avoids the old on/off buoyancy pop as a wave crosses the hull.
+        const submerged = THREE.MathUtils.clamp((depth + 0.2) / 0.92, 0, 1);
+        if (submerged <= 0.005) continue;
+        offset.set(world.x - px, world.y - py, world.z - pz);
+        const pointVy = vy + (az * offset.x - ax * offset.z);
+        const waterVy = waveVelocityY(world.x, world.z, time);
+        const relativeVerticalSpeed = pointVy - waterVy;
+        const displaced = Math.max(0, depth) + submerged * 0.2;
+        const springForce = Math.min(displaced, 1.25) * BUOY_K * 0.78;
+        const dampingForce = relativeVerticalSpeed * BUOY_C * submerged;
+        const force = Math.max(-BUOY_K * 0.2, springForce - dampingForce);
+        lift += force;
+        const fy = force * dt;
+        torque.x = -offset.z * fy;
+        torque.y = 0;
+        torque.z = offset.x * fy;
+        rb.applyTorqueImpulse(torque, true);
+      }
+
+      // Gently align the hull to the local water plane rather than forcing it flat.
+      const sample = 5.5;
+      const slopeX =
+        (waveHeight(px + sample, pz, time) - waveHeight(px - sample, pz, time)) / (sample * 2);
+      const slopeZ =
+        (waveHeight(px, pz + sample, time) - waveHeight(px, pz - sample, time)) / (sample * 2);
+      const targetUpX = -slopeX;
+      const targetUpZ = -slopeZ;
+      torque.x = (targetUpZ - up.z) * 3800 - ax * 9000;
+      torque.y = 0;
+      torque.z = (up.x - targetUpX) * 3800 - az * 9000;
+      rb.applyTorqueImpulse({ x: torque.x * dt, y: 0, z: torque.z * dt }, true);
+    }
+
+    if (!run.falling && !wreck.sinking && py < -4) {
+      rb.setTranslation({ x: px, y: 1.6, z: pz }, true);
+      rb.setLinvel({ x: vx, y: 0, z: vz }, true);
+      rb.setAngvel({ x: 0, y: ay, z: 0 }, true);
+    }
+
+    if (!ship.started && py < 0) {
+      rb.setTranslation({ x: 0, y: 1.6, z: 0 }, true);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+
+    let respawned = false;
+    if (ship.pendingDrop) {
+      ship.pendingDrop = false;
+      dropNearCenter(rb);
+      respawned = true;
+    }
+    if (!ship.started) {
+      ship.throttle = 0;
+      ship.rudder = 0;
+    } else {
+      const controls = readControls();
+      const edges = consumeEdges(controls);
+      ship.mineWait = Math.max(0, ship.mineWait - dt);
+      ship.torpedoWait = Math.max(0, ship.torpedoWait - dt);
+      ship.aaWait = Math.max(0, ship.aaWait - dt);
+      ship.launchWait = Math.max(0, ship.launchWait - dt);
+      if (edges.reset) {
+        dropNearCenter(rb);
+        respawned = true;
+      }
+      if (shot.active) {
+        if (edges.launch) clearFlight();
+      } else if (edges.launch && ship.launchWait <= 0 && !run.falling && !wreck.sinking) {
+        const signed = vx * forward.x + vz * forward.z;
+        ship.holdSpeed =
+          signed < -1 || ship.throttle < -0.15 ? Math.min(signed, -4) : Math.max(signed, 8);
+        shot.active = true;
+        shot.age = 0;
+        shot.left = tune.flight;
+        shot.yaw = Math.atan2(-forward.x, -forward.z);
+        shot.pitch = 0.22;
+        shot.levelWait = 1.15;
+        shot.yawRate = 0;
+        shot.pitchRate = 0;
+        shot.boostMix = 0;
+        shot.roll = 0;
+        shot.gunWait = 0;
+        shot.bombWait = 0;
+        shot.burst = 0;
+        shot.hp = JET_HP;
+        shot.x = px + forward.x * 14 - right.x * 2.7;
+        shot.y = py + 7;
+        shot.z = pz + forward.z * 14 - right.z * 2.7;
+        aimNose();
+        touch.ahead = false;
+        touch.astern = false;
+        touch.port = false;
+        touch.starboard = false;
+        playLaunch();
+      }
+      if (shot.active) {
+        ship.rudder = 0;
+      } else {
+        const diff = controls.throttle - ship.throttle;
+        const step = Math.sign(diff) * Math.min(Math.abs(diff), 1.5 * dt);
+        ship.throttle += step;
+        ship.rudder = THREE.MathUtils.damp(ship.rudder, controls.steer, 7, dt);
+      }
+      const blocked = run.falling || run.over || wreck.sinking;
+      if (!blocked && controls.boostHeld && ship.boost > 0) {
+        ship.boost = Math.max(0, ship.boost - dt / BOOST_BURN);
+        ship.boosting = ship.boost > 0;
+        ship.boostWait = BOOST_COOLDOWN;
+      } else {
+        ship.boosting = false;
+        ship.boostWait = Math.max(0, ship.boostWait - dt);
+        if (!controls.boostHeld && ship.boostWait <= 0) {
+          ship.boost = Math.min(1, ship.boost + dt / BOOST_REFILL);
+        }
+      }
+      if (edges.bridge && !shot.active && !respawned) ship.bridge = !ship.bridge;
+      if (shot.active && !respawned) {
+        shot.age += dt;
+        shot.left = Math.max(0, tune.flight - shot.age);
+        shot.gunWait = Math.max(0, shot.gunWait - dt);
+        shot.bombWait = Math.max(0, shot.bombWait - dt);
+        const pitchInput = shot.age < 0.35 ? Math.max(0, controls.planePitch) : controls.planePitch;
+        const deflected = Math.hypot(pitchInput, controls.planeYaw) > 0.05;
+        if (deflected) shot.turnHold = Math.min(1, shot.turnHold + dt / tune.holdIn);
+        else shot.turnHold = Math.max(0, shot.turnHold - dt / 0.14);
+        shot.turnScale = flightScale(shot.turnHold);
+        const pitchTarget = pitchInput * tune.pitch * shot.turnScale;
+        shot.pitchRate = steerRate(shot.pitchRate, pitchTarget, dt);
+        shot.pitch += shot.pitchRate * dt;
+        shot.pitch = Math.atan2(Math.sin(shot.pitch), Math.cos(shot.pitch));
+        const yawTarget = controls.planeYaw * tune.yaw * shot.turnScale;
+        shot.yawRate = steerRate(shot.yawRate, yawTarget, dt);
+        if (Math.abs(controls.planeYaw) > 0.05) shot.rollHold += dt;
+        else shot.rollHold = 0;
+        if (Math.abs(controls.planeYaw) > 0.05 && shot.rollHold > 0.92 * tune.holdIn + 0.5) {
+          shot.roll += controls.planeYaw * (2.4 + shot.turnScale) * dt;
+        } else if (Math.abs(controls.planeYaw) > 0.05) {
+          shot.roll = THREE.MathUtils.damp(shot.roll, controls.planeYaw * tune.roll, 4.4, dt);
+        } else {
+          const wrapped = Math.atan2(Math.sin(shot.roll), Math.cos(shot.roll));
+          const step = 3.4 * dt;
+          shot.roll = Math.abs(wrapped) <= step ? 0 : wrapped - Math.sign(wrapped) * step;
+        }
+        shot.roll = Math.atan2(Math.sin(shot.roll), Math.cos(shot.roll));
+        shot.yaw += shot.yawRate * dt;
+        if (Math.abs(pitchInput) > 0.05) shot.levelWait = tune.levelWait;
+        else shot.levelWait = Math.max(0, shot.levelWait - dt);
+        if (shot.levelWait <= 0) shot.pitch = THREE.MathUtils.damp(shot.pitch, 0, tune.levelRate, dt);
+        const spool = ship.boosting ? 1 : 0;
+        shot.boostMix += (spool - shot.boostMix) * Math.min(1, dt * tune.spool);
+        aimNose();
+        shot.x += shot.vx * dt;
+        shot.y += shot.vy * dt;
+        shot.z += shot.vz * dt;
+        const water = waveHeight(shot.x, shot.z, time);
+        const rim = Math.hypot(shot.x, shot.z);
+        const struck = shot.age > 0.75 ? strikeHull(time, dt) : "";
+        if (rim > WORLD_R - 6 && shot.y < 40) {
+          spawnMote(splashes, shot.x, shot.y, shot.z, 0, 4, 0, 1.3);
+          spawnMote(splashes, shot.x, shot.y, shot.z, 3, 2, -2, 1);
+          spawnMote(splashes, shot.x, shot.y, shot.z, -3, 3, 2, 1);
+          playBomb();
+          notePlaneDown("Falls", ship.name, `${ship.name} flew into the falls`);
+          clearFlight();
+        } else if (struck) {
+          spawnMote(splashes, shot.x, shot.y, shot.z, 0, 3, 0, 1.1);
+          spawnMote(splashes, shot.x, shot.y, shot.z, 2, 1, -2, 0.8);
+          playBomb();
+          notePlaneDown(struck, ship.name, `${ship.name} crashed into ${struck}`);
+          clearFlight();
+        } else if (shot.y < water + 1.15) {
+          shot.y = water + 1.15;
+          if (Math.sin(shot.pitch) < -0.2) {
+            spawnMote(splashes, shot.x, water, shot.z, 0, 0, 0, 1.2);
+            clearFlight();
+          } else if (Math.sin(shot.pitch) < 0.04) {
+            shot.pitch = 0.04;
+            aimNose();
+          }
+        } else if (shot.y > tune.ceiling) {
+          shot.y = tune.ceiling;
+          if (Math.sin(shot.pitch) > 0) {
+            shot.pitch = Math.atan2(Math.sin(shot.pitch), Math.cos(shot.pitch));
+          }
+          aimNose();
+        }
+        if (shot.active && shot.age >= tune.flight) clearFlight();
+        if (shot.active && controls.gunHeld && shot.gunWait <= 0) {
+          shot.gunWait = tune.gunInterval;
+          spawnMote(
+            rounds,
+            shot.x + shot.nx * 1.4,
+            shot.y + shot.ny * 1.4,
+            shot.z + shot.nz * 1.4,
+            shot.vx + shot.nx * tune.gunSpeed,
+            shot.vy + shot.ny * tune.gunSpeed,
+            shot.vz + shot.nz * tune.gunSpeed,
+            tune.gunLife,
+            false,
+            false,
+            ship.name,
+          );
+          playGun();
+        }
+        if (shot.active && controls.bombHeld && shot.bombWait <= 0) {
+          shot.bombWait = tune.bombWait;
+          spawnMote(
+            bombs,
+            shot.x,
+            shot.y - 1.4,
+            shot.z,
+            shot.vx * 0.35,
+            shot.vy * 0.2 - 2,
+            shot.vz * 0.35,
+            6,
+            false,
+            false,
+            ship.name,
+          );
+          playBomb();
+        }
+      } else if (!run.falling && !wreck.sinking) {
+        if (controls.gunHeld && ship.aaWait <= 0) {
+          const target = nearestJet(px, py + 6, pz, AA_RANGE);
+          if (target) {
+            ship.aaWait = 0.16;
+            fireAa(px, py, pz, right, target);
+            playGun();
+          }
+        }
+        if (edges.bomb && ship.mineWait <= 0) {
+          layMine(px - forward.x * 22, pz - forward.z * 22);
+          ship.mineWait = MINE_RELOAD;
+          playBomb();
+        }
+        if (edges.torpedo && ship.torpedoWait <= 0) {
+          launchTorpedo(px, pz, forward.x, forward.z, ship.name);
+          ship.torpedoWait = TORPEDO_RELOAD;
+          playTorpedo();
+        }
+      }
+      stepMotes(dt, time, px, py, pz);
+      stepMines(dt, time, px, pz, forward.x, forward.z, right.x, right.z);
+      stepTorpedoes(dt, time);
+    }
+
+    const fwdSpeed = vx * forward.x + vz * forward.z;
+    const flyingHold = shot.active && !run.falling && !wreck.sinking;
+    if (wreck.sinking && !run.falling) {
+      wreck.age += dt;
+      clearFlight();
+      ship.throttle = 0;
+      ship.rudder = 0;
+    }
+    if (wreck.sinking && wreck.age >= 2.6 && !run.falling) {
+      if (py < -28) {
+        rb.setTranslation({ x: px, y: -28, z: pz }, true);
+        rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+        rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      } else {
+        rb.setLinvel({ x: vx * 0.08, y: -3.4, z: vz * 0.08 }, true);
+        rb.setAngvel({ x: 0.28, y: 0.08, z: -0.18 }, true);
+      }
+      ship.vx = 0;
+      ship.vz = 0;
+    } else if (!respawned && !run.falling) {
+      const mass = Math.max(1, rb.mass());
+      let nvx: number;
+      let nvy: number;
+      let nvz: number;
+      if (flyingHold) {
+        nvy = vy + ((lift - vy * 40) / mass - 9.81) * dt;
+        nvx = forward.x * ship.holdSpeed;
+        nvz = forward.z * ship.holdSpeed;
+        rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      } else {
+        const sideSpeed = vx * right.x + vz * right.z;
+        const thrust = ship.throttle * (ship.throttle >= 0 ? THRUST : REVERSE);
+        const kick = ship.boosting ? 9800 : 0;
+        const fwdDrag = fwdSpeed * 58 + Math.abs(fwdSpeed) * fwdSpeed * 20;
+        const sideDrag = sideSpeed * 1080;
+        nvx = vx + ((forward.x * (thrust + kick - fwdDrag) - right.x * sideDrag) * dt) / mass;
+        nvy = vy + ((lift - vy * 40) / mass - 9.81) * dt;
+        nvz = vz + ((forward.z * (thrust + kick - fwdDrag) - right.z * sideDrag) * dt) / mass;
+        const speedXZ = Math.hypot(nvx, nvz);
+        const cap = ship.boosting ? 40 : 26;
+        if (speedXZ > cap) {
+          const scale = cap / speedXZ;
+          nvx *= scale;
+          nvz *= scale;
+        }
+        const reverse = fwdSpeed >= -0.25 ? 1 : -1;
+        const speedFactor = THREE.MathUtils.clamp(Math.abs(fwdSpeed) / 7.5, 0.18, 1.1);
+        const propWash = Math.max(ship.throttle, 0) * 0.24;
+        const reverseGrip = fwdSpeed < -0.25 ? 0.58 : 1;
+        const wanted =
+          ship.rudder * 0.62 * (0.55 + speedFactor * 0.5 + propWash) * reverse * reverseGrip;
+        torque.x = -ax * 18500 * dt;
+        torque.y = (wanted - ay) * 90000 * dt;
+        // A heavy hull leans slightly into the turn instead of rotating like a rigid toy.
+        torque.z = (-az * 18500 - ship.rudder * Math.abs(fwdSpeed) * 520) * dt;
+        rb.applyTorqueImpulse(torque, true);
+      }
+      rb.setLinvel({ x: nvx, y: nvy, z: nvz }, true);
+      ship.vx = nvx;
+      ship.vz = nvz;
+    } else {
+      ship.vx = vx;
+      ship.vz = vz;
+    }
+
+    if (!respawned && !run.falling && !wreck.sinking && up.y < 0.45) {
+      const yaw = Math.atan2(-forward.x, -forward.z);
+      const half = yaw * 0.5;
+      rb.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setLinvel({ x: vx * 0.2, y: 0, z: vz * 0.2 }, true);
+    }
+
+    if (ship.started && !wreck.sinking && !run.over) {
+      const lip = WORLD_R - 8;
+      const nx = px / (dist || 1);
+      const nz = pz / (dist || 1);
+      const closeness = Math.max(0, Math.min(1, (dist - (lip - 48)) / 48));
+      if (run.falling || closeness > 0) {
+        const mass = Math.max(1, rb.mass());
+        const out = (run.falling ? 16 : closeness * closeness * 9) * mass * dt;
+        const down = (run.falling ? 22 : closeness * closeness * 4) * mass * dt;
+        rb.applyImpulse({ x: nx * out, y: -down, z: nz * out }, true);
+        if (!run.falling && closeness > 0.35) {
+          rb.applyTorqueImpulse({ x: nz * 2400 * closeness * dt, y: 0, z: -nx * 2400 * closeness * dt }, true);
+        }
+      }
+      rimSplash.current -= dt;
+      if (!run.falling && closeness > 0.4 && rimSplash.current <= 0) {
+        rimSplash.current = 0.16;
+        const y = waveHeight(nx * (WORLD_R - 2), nz * (WORLD_R - 2), time);
+        spawnMote(splashes, nx * (WORLD_R - 2), y + 0.4, nz * (WORLD_R - 2), nx * 3, 2.2, nz * 3, 0.65);
+      }
+      if (!run.falling) rimSplash.current = 0.2;
+    }
+    mixFalls(dist, run.falling || run.over);
+
+    const spin = dt * (7 + Math.abs(ship.throttle) * 36);
+    if (propPort.current) propPort.current.rotation.z += spin;
+    if (propStbd.current) propStbd.current.rotation.z += spin;
+    if (rotor.current) rotor.current.rotation.y += dt * 14;
+    if (rudder.current) rudder.current.rotation.y = -ship.rudder * 0.45;
+    if (mastLight.current) mastLight.current.visible = Math.sin(time * 2.4) > 0;
+
+    if (respawned) {
+      const placed = rb.translation();
+      ship.x = placed.x;
+      ship.y = placed.y;
+      ship.z = placed.z;
+      ship.speed = 0;
+      ship.knots = 0;
+    } else {
+      ship.x = px;
+      ship.y = py;
+      ship.z = pz;
+    }
+    ship.qx = quat.x;
+    ship.qy = quat.y;
+    ship.qz = quat.z;
+    ship.qw = quat.w;
+    ship.fx = forward.x;
+    ship.fy = forward.y;
+    ship.fz = forward.z;
+    ship.rx = right.x;
+    ship.ry = right.y;
+    ship.rz = right.z;
+    ship.yaw = Math.atan2(-forward.x, -forward.z);
+    ship.speed = fwdSpeed;
+    ship.knots = fwdSpeed * 1.94384;
+    ship.heading = (THREE.MathUtils.radToDeg(-ship.yaw) + 360) % 360;
+    if (ship.started && !run.falling && !run.over) {
+      resolveRams(time, dt);
+      if (ship.shoveX !== 0 || ship.shoveZ !== 0) {
+        const placed = rb.translation();
+        rb.setTranslation(
+          { x: placed.x + ship.shoveX, y: placed.y, z: placed.z + ship.shoveZ },
+          true,
+        );
+        const lin = rb.linvel();
+        const len = Math.hypot(ship.shoveX, ship.shoveZ) || 1;
+        const nx = ship.shoveX / len;
+        const nz = ship.shoveZ / len;
+        const into = lin.x * -nx + lin.z * -nz;
+        const nvx = into > 0 ? lin.x + nx * into : lin.x;
+        const nvz = into > 0 ? lin.z + nz * into : lin.z;
+        rb.setLinvel({ x: nvx, y: lin.y, z: nvz }, true);
+        ship.x += ship.shoveX;
+        ship.z += ship.shoveZ;
+        ship.vx = nvx;
+        ship.vz = nvz;
+      }
+      stepRafts(dt);
+    }
+    if (wreck.sinking && !lit.current) {
+      lit.current = true;
+      playFire();
+    }
+    if (!wreck.sinking) lit.current = false;
+    if (ship.started) stepKills(dt);
+    window.__ready = true;
+  });
+
+  const mat = model.materials;
+
+  return (
+    <>
+    <RigidBody
+      ref={body}
+      position={[0, 1.6, 0]}
+      colliders={false}
+      canSleep={false}
+      ccd
+      gravityScale={0}
+      linearDamping={0.04}
+      angularDamping={0.18}
+    >
+      <CuboidCollider
+        args={[4.8, 1.35, 14.6]}
+        position={[0, -1.15, 0.35]}
+        mass={240}
+        friction={0.35}
+        restitution={0.02}
+      />
+      <mesh geometry={model.hull} material={mat.hullMat} castShadow receiveShadow />
+      <mesh geometry={model.steel} material={mat.steelMat} castShadow receiveShadow />
+      <mesh geometry={model.dark} material={mat.darkMat} castShadow receiveShadow />
+      <mesh geometry={model.stripe} material={mat.stripeMat} castShadow receiveShadow />
+      <mesh
+        geometry={model.deck}
+        castShadow
+        receiveShadow
+        material={mat.deckMat}
+        position={[0, 0.175, 0.15]}
+        rotation-y={Math.PI}
+      />
+      <mesh geometry={model.stern} material={mat.sternMat} position={[0, -1.15, 14.05]} />
+      <DeckJets catapult />
+      <RunwayLights />
+      <group ref={rotor} position={[-3.15, 0.86, 11.35]}>
+        <mesh material={mat.darkMat}>
+          <boxGeometry args={[2.15, 0.025, 0.1]} />
+        </mesh>
+      </group>
+      <group ref={propPort} position={[-1.35, -2.05, 13.15]}>
+        <mesh material={mat.darkMat}>
+          <boxGeometry args={[1.15, 0.06, 0.16]} />
+        </mesh>
+      </group>
+      <group ref={propStbd} position={[1.35, -2.05, 13.15]}>
+        <mesh material={mat.darkMat}>
+          <boxGeometry args={[1.15, 0.06, 0.16]} />
+        </mesh>
+      </group>
+      <group ref={rudder} position={[0, -2.05, 13.7]}>
+        <mesh position={[0, 0, 0.45]} material={mat.hullMat}>
+          <boxGeometry args={[0.08, 1.15, 0.9]} />
+        </mesh>
+      </group>
+      <mesh position={[-4.85, 0.45, 1.5]}>
+        <sphereGeometry args={[0.12, 10, 8]} />
+        <meshStandardMaterial color="#c44949" emissive="#c44949" emissiveIntensity={0.96} />
+      </mesh>
+      <mesh position={[4.85, 0.45, 1.5]}>
+        <sphereGeometry args={[0.12, 10, 8]} />
+        <meshStandardMaterial color="#2f8f62" emissive="#2f8f62" emissiveIntensity={0.96} />
+      </mesh>
+      <mesh position={[0, 0.42, 15.7]}>
+        <sphereGeometry args={[0.1, 10, 8]} />
+        <meshStandardMaterial color="#e7eef2" emissive="#e7eef2" emissiveIntensity={0.84} />
+      </mesh>
+      <mesh ref={mastLight} position={[3.9, 4.72, 6.7]}>
+        <sphereGeometry args={[0.09, 10, 8]} />
+        <meshStandardMaterial color="#e7eef2" emissive="#e7eef2" emissiveIntensity={1.2} />
+      </mesh>
+      <HullBar read={() => (ship.maxHp > 0 ? ship.hp / ship.maxHp : 0)} />
+      <OwnTag />
+      <HullFire
+        read={() => {
+          const low = ship.maxHp > 0 && ship.hp / ship.maxHp < 0.2;
+          return wreck.sinking ? 2 : low ? 1 : 0;
+        }}
+      />
+    </RigidBody>
+    <MineField />
+    <RaftField />
+    </>
+  );
+}
+
+function placeRaft(index: number) {
+  const raft = rafts[index];
+  if (!raft || raft.drop) return;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const ang = Math.random() * Math.PI * 2;
+    const radius = 40 + Math.random() * 150;
+    const x = Math.cos(ang) * radius;
+    const z = Math.sin(ang) * radius;
+    const clearShip = Math.hypot(x - ship.x, z - ship.z) > 55;
+    const clearPeer = peers.every(
+      (peer) => peer.hp <= 0 || Math.hypot(peer.x - x, peer.z - z) > 45,
+    );
+    const clearOther = rafts.every(
+      (other, otherIndex) =>
+        otherIndex === index || !other.live || Math.hypot(other.x - x, other.z - z) > 55,
+    );
+    if (clearShip && clearPeer && clearOther) {
+      raft.x = x;
+      raft.z = z;
+      raft.live = true;
+      return;
+    }
+  }
+}
+
+function stepRafts(dt: number) {
+  for (let index = 0; index < rafts.length; index++) {
+    const raft = rafts[index];
+    if (!raft) continue;
+    if (!raft.live) {
+      if (raft.drop) continue;
+      raft.wait -= dt;
+      if (raft.wait <= 0) placeRaft(index);
+      continue;
+    }
+    const boat = Math.hypot(ship.x - raft.x, ship.z - raft.z) < 18;
+    const jet =
+      shot.active &&
+      shot.y < 8 &&
+      Math.hypot(shot.x - raft.x, shot.z - raft.z) < 7;
+    if (boat || jet) {
+      ship.hp = Math.min(ship.maxHp, ship.hp + ship.maxHp * 0.33);
+      raft.live = false;
+      if (!raft.drop) raft.wait = 15 + Math.random() * 5;
+    }
+  }
+}
+
+function MineField() {
+  const refs = useRef<Array<THREE.Group | null>>([]);
+  useFrame(({ clock }) => {
+    const time = clock.elapsedTime;
+    mines.forEach((mine, index) => {
+      const node = refs.current[index];
+      if (!node) return;
+      node.visible = mine.live;
+      if (!mine.live) return;
+      node.position.set(mine.x, waveHeight(mine.x, mine.z, time) + 0.35, mine.z);
+      node.rotation.y = time * 0.35 + index;
+    });
+  });
+  return (
+    <>
+      {mines.map((_, index) => (
+        <group
+          key={index}
+          ref={(node) => {
+            refs.current[index] = node;
+          }}
+          visible={false}
+        >
+          <mesh>
+            <sphereGeometry args={[0.85, 14, 12]} />
+            <meshStandardMaterial color="#1c2428" roughness={0.45} metalness={0.35} />
+          </mesh>
+          <mesh rotation-x={Math.PI / 2}>
+            <torusGeometry args={[0.9, 0.12, 8, 16]} />
+            <meshStandardMaterial color="#c44949" roughness={0.4} />
+          </mesh>
+          <mesh position={[0, 0.72, 0]}>
+            <cylinderGeometry args={[0.06, 0.06, 0.7, 6]} />
+            <meshStandardMaterial color="#2a333a" />
+          </mesh>
+          <mesh position={[0, 1.08, 0]}>
+            <sphereGeometry args={[0.16, 8, 8]} />
+            <meshStandardMaterial color="#e2b23a" emissive="#e2b23a" emissiveIntensity={0.54} />
+          </mesh>
+        </group>
+      ))}
+    </>
+  );
+}
+
+function RaftField() {
+  const refs = useRef<Array<THREE.Group | null>>([]);
+  useFrame(({ clock }) => {
+    const time = clock.elapsedTime;
+    rafts.forEach((raft, index) => {
+      const node = refs.current[index];
+      if (!node) return;
+      node.visible = raft.live;
+      if (!raft.live) return;
+      node.position.set(raft.x, waveHeight(raft.x, raft.z, time) + 0.2, raft.z);
+      node.rotation.y = time * 0.2 + index;
+    });
+  });
+  return (
+    <>
+      {rafts.map((_, index) => (
+        <group
+          key={index}
+          ref={(node) => {
+            refs.current[index] = node;
+          }}
+          visible={false}
+        >
+          <mesh rotation-x={Math.PI / 2}>
+            <torusGeometry args={[2.4, 0.42, 8, 16]} />
+            <meshStandardMaterial color="#e07a2f" roughness={0.55} />
+          </mesh>
+          <mesh rotation-x={Math.PI / 2}>
+            <torusGeometry args={[2.4, 0.16, 6, 12]} />
+            <meshStandardMaterial color="#f4f7f8" roughness={0.4} />
+          </mesh>
+          <mesh position={[0, 0.35, 0]}>
+            <boxGeometry args={[1.1, 0.28, 1.6]} />
+            <meshStandardMaterial color="#f2efe6" roughness={0.7} />
+          </mesh>
+        </group>
+      ))}
+    </>
+  );
+}

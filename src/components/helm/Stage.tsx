@@ -1,0 +1,773 @@
+import { useEffect, useMemo, useRef } from "react";
+import { useFrame, useThree } from "@react-three/fiber";
+import { BallCollider, CuboidCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
+import * as THREE from "three";
+import { lobby } from "@/game/lobby";
+import { watchedPeer } from "@/game/peers";
+import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune } from "@/game/sim";
+import { waveHeight } from "@/game/waves";
+import { Phantom } from "@/components/helm/phantom";
+
+const eye = new THREE.Vector3();
+const aim = new THREE.Vector3();
+const quat = new THREE.Quaternion();
+const flightLook = new THREE.Vector3();
+const flightUp = new THREE.Vector3();
+const smoothLook = new THREE.Vector3();
+const worldUp = new THREE.Vector3(0, 1, 0);
+
+const BUOYS: ReadonlyArray<readonly [number, number, number]> = [
+  [11, 0.2, -34],
+  [-9, 0.2, -50],
+  [15, 0.2, -66],
+];
+
+function Buoy({ position }: { position: readonly [number, number, number] }) {
+  const body = useRef<RapierRigidBody>(null);
+  useFrame((state, delta) => {
+    const rb = body.current;
+    if (!rb) return;
+    const dt = Math.min(delta, 0.05);
+    const tr = rb.translation();
+    const lv = rb.linvel();
+    const water = waveHeight(tr.x, tr.z, state.clock.elapsedTime);
+    const forceY = (water - 0.15 - tr.y) * 1400 - lv.y * 90;
+    const forceX = (position[0] - tr.x) * 18 - lv.x * 14;
+    const forceZ = (position[2] - tr.z) * 18 - lv.z * 14;
+    rb.applyImpulse({ x: forceX * dt, y: forceY * dt, z: forceZ * dt }, true);
+  });
+
+  return (
+    <RigidBody
+      ref={body}
+      position={[position[0], position[1], position[2]]}
+      colliders={false}
+      canSleep={false}
+      linearDamping={0.2}
+      angularDamping={0.6}
+    >
+      <BallCollider args={[0.85]} mass={40} friction={0.4} restitution={0.15} />
+      <mesh castShadow receiveShadow>
+        <sphereGeometry args={[0.85, 20, 16]} />
+        <meshStandardMaterial color="#d5dde4" roughness={0.42} metalness={0.12} />
+      </mesh>
+      <mesh>
+        <cylinderGeometry args={[0.86, 0.86, 0.18, 16]} />
+        <meshStandardMaterial color="#2a333a" roughness={0.6} metalness={0.1} />
+      </mesh>
+      <mesh position={[0, 0.7, 0]}>
+        <cylinderGeometry args={[0.05, 0.05, 1.15, 8]} />
+        <meshStandardMaterial color="#2a333a" />
+      </mesh>
+    </RigidBody>
+  );
+}
+
+function Pier() {
+  return (
+    <RigidBody type="fixed" colliders={false} position={[34, 0, -42]}>
+      <CuboidCollider args={[2.2, 0.8, 16]} position={[0, 0.45, 0]} friction={0.6} />
+      <mesh position={[0, 0.85, 0]} castShadow receiveShadow>
+        <boxGeometry args={[4.2, 0.45, 32]} />
+        <meshStandardMaterial color="#6d767e" roughness={0.92} metalness={0.04} />
+      </mesh>
+      {[-12, -4, 4, 12].map((z) => (
+        <mesh key={z} position={[0, 0.15, z]}>
+          <cylinderGeometry args={[0.28, 0.32, 1.6, 8]} />
+          <meshStandardMaterial color="#4e575e" roughness={0.85} />
+        </mesh>
+      ))}
+    </RigidBody>
+  );
+}
+
+function Sky() {
+  const mesh = useRef<THREE.Mesh>(null);
+  const material = useMemo(() => {
+    const moonMap = new THREE.TextureLoader().load("/moon.png");
+    moonMap.colorSpace = THREE.NoColorSpace;
+    moonMap.anisotropy = 8;
+    return new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uSun: { value: new THREE.Vector3(0.4, 0.7, 0.2) },
+        uMoon: { value: new THREE.Vector3(-0.4, -0.2, -0.2) },
+        uMoonMap: { value: moonMap },
+      },
+        vertexShader: /* glsl */ `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uSun;
+          uniform vec3 uMoon;
+          uniform sampler2D uMoonMap;
+          varying vec3 vDir;
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+          }
+          float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            float a = hash(i);
+            float b = hash(i + vec2(1.0, 0.0));
+            float c = hash(i + vec2(0.0, 1.0));
+            float d = hash(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+          }
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float a = 0.52;
+            for (int i = 0; i < 2; i++) {
+              v += a * noise(p);
+              p = p * 2.07 + vec2(1.7, 9.2);
+              a *= 0.5;
+            }
+            return v;
+          }
+          void main() {
+            vec3 dir = normalize(vDir);
+            float h = dir.y;
+            vec3 zenith = vec3(0.10, 0.28, 0.48);
+            vec3 high = vec3(0.28, 0.52, 0.72);
+            vec3 mid = vec3(0.50, 0.72, 0.84);
+            vec3 horizon = vec3(0.62, 0.80, 0.88);
+            vec3 under = vec3(0.08, 0.24, 0.38);
+            float up = max(h, 0.0);
+            vec3 color = mix(horizon, mid, smoothstep(0.0, 0.045, up));
+            color = mix(color, high, smoothstep(0.04, 0.28, up));
+            color = mix(color, zenith, smoothstep(0.22, 0.85, up));
+            color = mix(color, under, smoothstep(0.0, -0.22, h));
+            float night = 1.0 - smoothstep(-0.22, 0.18, uSun.y);
+            vec3 nZenith = vec3(0.02, 0.035, 0.1);
+            vec3 nHigh = vec3(0.05, 0.08, 0.18);
+            vec3 nHorizon = vec3(0.1, 0.14, 0.24);
+            float drift = 0.5 + 0.5 * sin(uTime * 0.15 + dir.x * 2.0);
+            nZenith += vec3(0.015, 0.01, 0.03) * drift;
+            vec3 nightSky = mix(nHorizon, nHigh, smoothstep(0.0, 0.22, up));
+            nightSky = mix(nightSky, nZenith, smoothstep(0.18, 0.85, up));
+            color = mix(color, nightSky, night);
+            vec3 sunDir = normalize(uSun);
+            float sunDot = max(dot(dir, sunDir), 0.0);
+            float sunUp = smoothstep(-0.04, 0.12, sunDir.y);
+            vec3 sunCol = mix(vec3(1.0, 0.42, 0.16), vec3(1.0, 0.95, 0.75), smoothstep(0.02, 0.4, sunDir.y));
+            color += sunCol * pow(sunDot, 36.0) * 0.7 * sunUp;
+            color += sunCol * pow(sunDot, 8.0) * 0.16 * sunUp;
+            float sunDisc = smoothstep(0.9972, 0.9988, sunDot) * sunUp;
+            color = mix(color, vec3(1.0, 0.98, 0.9), sunDisc);
+            vec3 moonDir = normalize(uMoon);
+            float moonDot = max(dot(dir, moonDir), 0.0);
+            float moonUp = smoothstep(0.02, 0.16, moonDir.y);
+            float moonMask = smoothstep(0.9928, 0.9942, moonDot);
+            vec3 pole = abs(moonDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+            vec3 moonX = normalize(cross(pole, moonDir));
+            vec3 moonY = cross(moonDir, moonX);
+            vec2 tang = vec2(dot(dir, moonX), dot(dir, moonY));
+            vec2 muv = tang / 0.12;
+            vec2 uv = vec2(muv.x, -muv.y) * 0.4114 + 0.5;
+            vec3 moonCol = texture2D(uMoonMap, clamp(uv, 0.0, 1.0)).rgb;
+            if (h > 0.28) {
+              vec2 sky = dir.xz / max(h, 0.05);
+              sky.x += uTime * 0.012;
+              float cum = fbm(sky * 0.18);
+              float puff = smoothstep(0.56, 0.82, cum);
+              float belly = fbm(sky * 0.42 + 3.0);
+              vec3 cloudCol = mix(vec3(0.62, 0.68, 0.78), vec3(1.0, 0.99, 0.97), smoothstep(0.35, 0.75, belly));
+              cloudCol = mix(cloudCol, vec3(0.1, 0.14, 0.22), night * 0.85);
+              puff *= smoothstep(0.28, 0.48, h);
+              puff *= 1.0 - moonMask * moonUp;
+              puff *= mix(1.0, 0.35, night);
+              color = mix(color, cloudCol, puff * 0.92);
+              float cir = fbm(vec2(sky.x * 1.8 + sky.y * 0.12, sky.y * 0.35 - uTime * 0.05));
+              float wisp = smoothstep(0.58, 0.66, cir) * (1.0 - smoothstep(0.66, 0.78, cir));
+              wisp *= smoothstep(0.34, 0.62, h) * (1.0 - puff) * (1.0 - night * 0.7);
+              color = mix(color, vec3(0.96, 0.97, 1.0), wisp * 0.55);
+            }
+            float starN = hash(floor(dir.xz * 150.0 + dir.y * 80.0));
+            float phase = starN * 48.0;
+            float flicker = 0.72 + 0.2 * sin(uTime * (0.28 + starN * 0.35) + phase);
+            flicker += 0.08 * sin(uTime * 0.11 + phase * 1.7);
+            float star = smoothstep(0.984, 0.993, starN) * flicker;
+            star *= night * smoothstep(0.0, 0.34, h);
+            star *= 1.0 - smoothstep(0.9, 0.99, moonDot) * moonUp;
+            color += vec3(0.85, 0.92, 1.0) * star;
+            float band = smoothstep(0.18, 0.0, abs(dir.y - 0.28 + sin(dir.x * 3.0 + uTime * 0.08) * 0.04));
+            band *= night * (0.35 + 0.65 * fbm(dir.xz * 4.0 + uTime * 0.02));
+            color += vec3(0.12, 0.14, 0.22) * band * 0.45;
+            color = mix(color, moonCol, moonMask * moonUp);
+            float halo = smoothstep(0.978, 0.9928, moonDot) * (1.0 - moonMask) * moonUp;
+            color += vec3(0.55, 0.55, 0.55) * halo * 0.22;
+            gl_FragColor = vec4(color, 1.0);
+          }
+        `,
+    });
+  }, []);
+  useFrame(({ camera, clock }) => {
+    const sky = mesh.current;
+    if (!sky) return;
+    sky.position.copy(camera.position);
+    const ang = (clock.elapsedTime % 240) / 240 * Math.PI * 2;
+    const elev = Math.sin(ang);
+    const across = Math.cos(ang);
+    material.uniforms.uTime.value = clock.elapsedTime;
+    material.uniforms.uSun.value.set(across * 0.9, elev, 0.22).normalize();
+    material.uniforms.uMoon.value.set(-across * 0.55, -elev * 0.9, -0.16).normalize();
+  });
+  return (
+    <mesh ref={mesh} material={material} frustumCulled={false} renderOrder={-1}>
+      <sphereGeometry args={[900, 48, 24]} />
+    </mesh>
+  );
+}
+
+function Sun() {
+  const light = useRef<THREE.DirectionalLight>(null);
+  useFrame(({ clock }) => {
+    const sun = light.current;
+    if (!sun) return;
+    const ang = ((clock.elapsedTime % 240) / 240) * Math.PI * 2;
+    const elev = Math.sin(ang);
+    const across = Math.cos(ang);
+    const day = elev > 0.05;
+    sun.position.set(
+      ship.x + (day ? across : -across) * 78,
+      day ? 36 + elev * 74 : 82,
+      ship.z + (day ? 28 : -22),
+    );
+    sun.color.set(day ? "#ffe2b5" : "#d7e6ff");
+    sun.intensity = day ? 2.5 : 2.15;
+    sun.target.position.set(ship.x, ship.y, ship.z);
+    sun.target.updateMatrixWorld();
+  });
+  return (
+    <directionalLight
+      ref={light}
+      intensity={2.6}
+      color="#ffe2b5"
+      castShadow
+      shadow-mapSize-width={1024}
+      shadow-mapSize-height={1024}
+      shadow-camera-left={-95}
+      shadow-camera-right={95}
+      shadow-camera-top={95}
+      shadow-camera-bottom={-95}
+      shadow-camera-near={1}
+      shadow-camera-far={260}
+      shadow-bias={-0.00018}
+      shadow-normalBias={0.035}
+    />
+  );
+}
+
+function Clouds() {
+  const group = useRef<THREE.Group>(null);
+  useFrame(({ camera, clock }) => {
+    const node = group.current;
+    if (!node) return;
+    node.position.set(camera.position.x, 0, camera.position.z);
+    const elev = Math.sin((clock.elapsedTime % 240) / 240 * Math.PI * 2);
+    const night = 1 - THREE.MathUtils.smoothstep(elev, -0.2, 0.16);
+    node.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const material = obj.material;
+      if (!(material instanceof THREE.MeshBasicMaterial)) return;
+      const base = (obj.userData.baseOpacity as number | undefined) ?? material.opacity;
+      obj.userData.baseOpacity = base;
+      material.opacity = base * (1 - night * 0.62);
+    });
+  });
+  const puffs: ReadonlyArray<readonly [number, number, number, number]> = [
+    [-118, 128, -72, 34],
+    [-86, 136, -44, 28],
+    [-54, 124, -22, 22],
+    [72, 140, 22, 38],
+    [108, 132, 54, 27],
+    [42, 148, 82, 23],
+    [-34, 158, 126, 25],
+    [118, 122, -104, 42],
+    [82, 130, -132, 27],
+    [8, 166, -146, 18],
+    [-144, 134, 76, 30],
+    [-100, 146, 104, 22],
+  ];
+  return (
+    <group ref={group}>
+      {puffs.map(([x, y, z, scale]) => (
+        <group key={`${x}-${z}`} position={[x, y, z]}>
+          <mesh position={[-scale * 0.34, 0, 0]} scale={[scale * 0.72, scale * 0.24, scale * 0.48]}>
+            <sphereGeometry args={[1, 18, 12]} />
+            <meshBasicMaterial color="#fff7ed" transparent opacity={0.22} depthWrite={false} fog={false} toneMapped={false} />
+          </mesh>
+          <mesh scale={[scale, scale * 0.34, scale * 0.62]}>
+            <sphereGeometry args={[1, 20, 14]} />
+            <meshBasicMaterial color="#fffaf3" transparent opacity={0.32} depthWrite={false} fog={false} toneMapped={false} />
+          </mesh>
+          <mesh position={[scale * 0.38, -scale * 0.04, -scale * 0.12]} scale={[scale * 0.64, scale * 0.26, scale * 0.45]}>
+            <sphereGeometry args={[1, 18, 12]} />
+            <meshBasicMaterial color="#dce7ec" transparent opacity={0.2} depthWrite={false} fog={false} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+export function ChaseRig() {
+  const { camera } = useThree();
+  const armed = useRef(false);
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.1);
+    const watching = lobby.seat === "queue" ? watchedPeer() : null;
+    let fov = 42;
+    let flying = false;
+    if (watching) {
+      const yaw = watching.yaw;
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      const rx = Math.cos(yaw);
+      const rz = -Math.sin(yaw);
+      const follow = 61;
+      eye.set(watching.x - fx * follow + rx * 4.5, 24, watching.z - fz * follow + rz * 4.5);
+      aim.set(watching.x + fx * 8, 2, watching.z + fz * 8);
+    } else {
+      quat.set(ship.qx, ship.qy, ship.qz, ship.qw);
+      fov = ship.bridge ? 52 : 40;
+      if (shot.active) {
+      flying = true;
+      const sp = Math.sin(shot.pitch);
+      const cp = Math.cos(shot.pitch);
+      const ux = Math.sin(shot.yaw) * sp;
+      const uy = cp;
+      const uz = Math.cos(shot.yaw) * sp;
+      eye.set(
+        shot.x - shot.nx * 16 + ux * 4.2,
+        shot.y - shot.ny * 16 + uy * 4.2,
+        shot.z - shot.nz * 16 + uz * 4.2,
+      );
+      aim.set(shot.x + shot.nx * 24, shot.y + shot.ny * 24, shot.z + shot.nz * 24);
+      flightUp.set(ux, uy, uz);
+      fov = 54;
+    } else if (ship.bridge) {
+      eye.set(2.05, 2.55, 2.4).applyQuaternion(quat);
+      eye.x += ship.x;
+      eye.y += ship.y;
+      eye.z += ship.z;
+      aim.set(0.2, 1.3, -24).applyQuaternion(quat);
+      aim.x += ship.x;
+      aim.y += ship.y;
+      aim.z += ship.z;
+    } else {
+      const surface = wreck.sinking && wreck.age >= 2.6 ? 1.6 : ship.y;
+      const speed = Math.min(1, Math.abs(ship.speed) / 18);
+      const follow = 61 + speed * 11;
+      eye.set(
+        ship.x - ship.fx * follow + ship.rx * 4.5,
+        surface + 22 + speed * 3.2,
+        ship.z - ship.fz * follow + ship.rz * 4.5,
+      );
+      aim.set(ship.x + ship.fx * (8 + speed * 5), surface + 1.2, ship.z + ship.fz * (8 + speed * 5));
+      fov += speed * 3.5;
+    }
+    }
+    const gap = camera.position.distanceTo(eye);
+    const follow = flying ? 2.6 : 2.7;
+    const lookRate = flying ? 4.8 : follow;
+    const snap = !armed.current || gap > 90;
+    const blend = snap ? 1 : 1 - Math.exp(-follow * dt);
+    const lookBlend = snap ? 1 : 1 - Math.exp(-lookRate * dt);
+    camera.position.lerp(eye, blend);
+    if (snap) smoothLook.copy(aim);
+    else smoothLook.lerp(aim, lookBlend);
+    camera.up.lerp(flying ? flightUp : worldUp, lookBlend);
+    if (camera.up.lengthSq() < 1e-4) camera.up.copy(worldUp);
+    else camera.up.normalize();
+    camera.lookAt(smoothLook);
+    armed.current = true;
+    if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - fov) > 0.05) {
+      camera.fov += (fov - camera.fov) * blend;
+      camera.updateProjectionMatrix();
+    }
+  });
+  return null;
+}
+
+export function Flyer() {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const show = shot.active;
+    mesh.visible = show;
+    if (!show) return;
+    mesh.position.set(shot.x, shot.y, shot.z);
+    const sp = Math.sin(shot.pitch);
+    const cp = Math.cos(shot.pitch);
+    flightUp.set(Math.sin(shot.yaw) * sp, cp, Math.cos(shot.yaw) * sp);
+    mesh.up.copy(flightUp);
+    flightLook.set(shot.x - shot.nx, shot.y - shot.ny, shot.z - shot.nz);
+    mesh.lookAt(flightLook);
+    mesh.rotateZ(shot.roll);
+  });
+  return (
+    <group ref={ref} visible={false}>
+      <Phantom />
+    </group>
+  );
+}
+
+function paintTorpedo(canvas: HTMLCanvasElement) {
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#ff3a2a";
+  context.strokeStyle = "#1a0908";
+  context.lineWidth = 14;
+  context.lineJoin = "round";
+  context.beginPath();
+  context.moveTo(96, 96);
+  context.lineTo(330, 96);
+  context.quadraticCurveTo(430, 96, 456, 128);
+  context.quadraticCurveTo(430, 160, 330, 160);
+  context.lineTo(96, 160);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.beginPath();
+  context.moveTo(150, 96);
+  context.lineTo(78, 36);
+  context.lineTo(188, 96);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.beginPath();
+  context.moveTo(150, 160);
+  context.lineTo(78, 220);
+  context.lineTo(188, 160);
+  context.closePath();
+  context.fill();
+  context.stroke();
+  context.beginPath();
+  context.ellipse(58, 128, 18, 46, 0, 0, Math.PI * 2);
+  context.fill();
+  context.stroke();
+}
+
+function TorpedoMarks() {
+  const marks = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 256;
+    paintTorpedo(canvas);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return torpedoes.map(() => {
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        fog: false,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.renderOrder = 18;
+      sprite.visible = false;
+      return sprite;
+    });
+  }, []);
+  const right = useMemo(() => new THREE.Vector3(), []);
+  const up = useMemo(() => new THREE.Vector3(), []);
+  const dir = useMemo(() => new THREE.Vector3(), []);
+  useEffect(() => {
+    return () => {
+      const texture = marks[0]?.material.map;
+      texture?.dispose();
+      for (const sprite of marks) sprite.material.dispose();
+    };
+  }, [marks]);
+  useFrame(({ camera }) => {
+    right.setFromMatrixColumn(camera.matrixWorld, 0);
+    up.setFromMatrixColumn(camera.matrixWorld, 1);
+    torpedoes.forEach((fish, index) => {
+      const sprite = marks[index];
+      if (!sprite) return;
+      sprite.visible = fish.live;
+      if (!fish.live) return;
+      const own = fish.owner === ship.name;
+      const dist = Math.hypot(camera.position.x - fish.x, camera.position.y - fish.y, camera.position.z - fish.z);
+      const grow = own ? THREE.MathUtils.clamp(dist / 48, 1, 5) : 1;
+      const hot = own ? THREE.MathUtils.clamp((dist - 40) / 240, 0, 1) : 0;
+      sprite.scale.set(8 * grow, 4 * grow, 1);
+      sprite.position.set(fish.x, fish.y + 2.6 + grow * 0.85, fish.z);
+      dir.set(fish.vx, 0, fish.vz);
+      if (dir.lengthSq() > 0.001) dir.normalize();
+      sprite.material.rotation = Math.atan2(dir.dot(up), dir.dot(right));
+      sprite.material.opacity = own ? 0.7 + hot * 0.3 : 0.78;
+      sprite.material.color.set(own ? (hot > 0.45 ? "#ffb090" : "#ff4a38") : "#c43a2c");
+    });
+  });
+  return (
+    <>
+      {marks.map((sprite, index) => (
+        <primitive key={`torpedo-mark-${index}`} object={sprite} />
+      ))}
+    </>
+  );
+}
+
+function Ordnance() {
+  const roundRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const bombRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const torpedoRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const ringRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const rings = useMemo(
+    () =>
+      splashes.map(
+        () =>
+          new THREE.MeshBasicMaterial({
+            color: "#e7eef2",
+            transparent: true,
+            opacity: 0.5,
+            depthWrite: false,
+            toneMapped: false,
+          }),
+      ),
+    [],
+  );
+  useEffect(() => {
+    return () => {
+      for (const material of rings) material.dispose();
+    };
+  }, [rings]);
+  useFrame(() => {
+    rounds.forEach((round, index) => {
+      const mesh = roundRefs.current[index];
+      if (!mesh) return;
+      mesh.visible = round.live;
+      if (!round.live) return;
+      mesh.position.set(round.x, round.y, round.z);
+      mesh.scale.setScalar(round.chip > 0 ? 1 : tune.bullet);
+      mesh.lookAt(round.x + round.vx, round.y + round.vy, round.z + round.vz);
+    });
+    bombs.forEach((bomb, index) => {
+      const mesh = bombRefs.current[index];
+      if (!mesh) return;
+      mesh.visible = bomb.live;
+      if (!bomb.live) return;
+      mesh.position.set(bomb.x, bomb.y, bomb.z);
+    });
+    torpedoes.forEach((fish, index) => {
+      const mesh = torpedoRefs.current[index];
+      if (!mesh) return;
+      mesh.visible = fish.live;
+      if (!fish.live) return;
+      mesh.position.set(fish.x, fish.y, fish.z);
+      mesh.lookAt(fish.x + fish.vx, fish.y, fish.z + fish.vz);
+    });
+    splashes.forEach((splash, index) => {
+      const mesh = ringRefs.current[index];
+      const material = rings[index];
+      if (!mesh || !material) return;
+      mesh.visible = splash.live;
+      if (!splash.live) return;
+      const k = 1 - splash.life / Math.max(0.001, splash.max);
+      mesh.position.set(splash.x, splash.y + 0.2, splash.z);
+      mesh.scale.setScalar(1.2 + k * (splash.max > 0.8 ? 14 : 5));
+      material.opacity = (1 - k) * 0.55;
+    });
+  });
+  return (
+    <>
+      {rounds.map((_, index) => (
+        <mesh
+          key={`round-${index}`}
+          ref={(node) => {
+            roundRefs.current[index] = node;
+          }}
+          visible={false}
+        >
+          <boxGeometry args={[0.4, 0.4, 3.6]} />
+          <meshBasicMaterial color="#1c2428" toneMapped={false} />
+        </mesh>
+      ))}
+      {bombs.map((_, index) => (
+        <mesh
+          key={`bomb-${index}`}
+          ref={(node) => {
+            bombRefs.current[index] = node;
+          }}
+          visible={false}
+        >
+          <sphereGeometry args={[0.55, 12, 10]} />
+          <meshBasicMaterial color="#1c2428" toneMapped={false} />
+        </mesh>
+      ))}
+      {torpedoes.map((_, index) => (
+        <mesh
+          key={`torpedo-${index}`}
+          ref={(node) => {
+            torpedoRefs.current[index] = node;
+          }}
+          visible={false}
+        >
+          <boxGeometry args={[0.55, 0.42, 4.8]} />
+          <meshBasicMaterial color="#c4553a" toneMapped={false} />
+        </mesh>
+      ))}
+      {splashes.map((_, index) => (
+        <mesh
+          key={`splash-${index}`}
+          ref={(node) => {
+            ringRefs.current[index] = node;
+          }}
+          visible={false}
+          rotation-x={-Math.PI / 2}
+          material={rings[index]}
+        >
+          <ringGeometry args={[0.45, 0.7, 20]} />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
+const FIRE_SPOTS: ReadonlyArray<readonly [number, number, number]> = [
+  [-2.2, 0.7, -7.5],
+  [1.4, 0.55, -1.2],
+  [3.7, 2.1, 5.8],
+  [-0.8, 0.6, 8.4],
+  [2.1, 0.5, 11.2],
+];
+
+export function HullFire({ read }: { read: () => number }) {
+  const smoke = useRef<Array<THREE.Mesh | null>>([]);
+  const flame = useRef<Array<THREE.Mesh | null>>([]);
+  useFrame(({ clock }) => {
+    const level = read();
+    const time = clock.elapsedTime;
+    const heavy = level >= 2;
+    FIRE_SPOTS.forEach((spot, index) => {
+      const puff = smoke.current[index];
+      if (puff) {
+        puff.visible = level > 0;
+        const rise = ((time * (heavy ? 0.7 : 0.35) + index * 0.37) % 1);
+        const scale = (heavy ? 1.15 : 0.55) * (0.7 + rise);
+        puff.scale.setScalar(scale);
+        puff.position.set(spot[0], spot[1] + rise * (heavy ? 3.2 : 1.4), spot[2]);
+        const material = puff.material;
+        if (material instanceof THREE.MeshBasicMaterial) material.opacity = heavy ? 0.42 : 0.22;
+      }
+      const fire = flame.current[index];
+      if (!fire || index > 2) return;
+      fire.visible = heavy;
+      const flick = 0.55 + Math.sin(time * 16 + index * 2.1) * 0.28;
+      fire.scale.set(flick, 0.8 + flick, flick);
+      fire.position.set(spot[0], spot[1] + 0.35, spot[2]);
+    });
+  });
+  return (
+    <group>
+      {FIRE_SPOTS.map((spot, index) => (
+        <mesh
+          key={`smoke-${index}`}
+          ref={(node) => {
+            smoke.current[index] = node;
+          }}
+          position={spot}
+          visible={false}
+        >
+          <sphereGeometry args={[0.7, 6, 5]} />
+          <meshBasicMaterial color="#5c6368" transparent opacity={0.3} depthWrite={false} toneMapped={false} />
+        </mesh>
+      ))}
+      {FIRE_SPOTS.slice(0, 3).map((spot, index) => (
+        <mesh
+          key={`flame-${index}`}
+          ref={(node) => {
+            flame.current[index] = node;
+          }}
+          position={[spot[0], spot[1] + 0.3, spot[2]]}
+          visible={false}
+        >
+          <coneGeometry args={[0.28, 0.9, 6]} />
+          <meshBasicMaterial color="#e25822" transparent opacity={0.85} depthWrite={false} toneMapped={false} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+const barWorld = new THREE.Vector3();
+
+export function HullBar({ read, y = 6.6 }: { read: () => number; y?: number }) {
+  const group = useRef<THREE.Group>(null);
+  const fill = useRef<THREE.Mesh>(null);
+  const mat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#3dbe6e",
+        toneMapped: false,
+        depthWrite: false,
+      }),
+    [],
+  );
+  useEffect(() => () => mat.dispose(), [mat]);
+  useFrame(({ camera }) => {
+    const node = group.current;
+    const bar = fill.current;
+    if (!node || !bar) return;
+    const ratio = Math.max(0, Math.min(1, read()));
+    const span = Math.max(0.04, ratio);
+    bar.scale.x = span;
+    bar.position.x = -1.5 * (1 - span);
+    mat.color.set(ratio > 0.55 ? "#3dbe6e" : ratio > 0.28 ? "#e2b23a" : "#d4534a");
+    node.getWorldPosition(barWorld);
+    node.lookAt(camera.position.x, barWorld.y, camera.position.z);
+  });
+  return (
+    <group ref={group} position={[0, y, 1.2]}>
+      <mesh>
+        <planeGeometry args={[3.2, 0.32]} />
+        <meshBasicMaterial
+          color="#0c1216"
+          transparent
+          opacity={0.88}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh ref={fill} position={[0, 0, 0.02]}>
+        <planeGeometry args={[3, 0.16]} />
+        <primitive object={mat} attach="material" />
+      </mesh>
+    </group>
+  );
+}
+
+export function Seascape() {
+  return (
+    <>
+      <Sky />
+      <Sun />
+      <hemisphereLight args={["#c5d8e8", "#102c35", 1.05]} />
+      <ambientLight intensity={0.26} color="#d7e4f8" />
+      <directionalLight position={[-55, 28, -70]} intensity={0.72} color="#8bb9d0" />
+      <Clouds />
+      <Pier />
+      {BUOYS.map((position) => (
+        <Buoy key={`${position[0]}-${position[2]}`} position={position} />
+      ))}
+      <Flyer />
+      <Ordnance />
+      <TorpedoMarks />
+    </>
+  );
+}
