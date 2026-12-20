@@ -508,11 +508,20 @@ export function stepPeers(dt: number, time: number) {
       const pose = poses.get(peer.humanId);
       if (pose) {
         peer.name = pose.name || peer.name;
-        peer.x = pose.x;
-        peer.z = pose.z;
-        peer.yaw = pose.yaw;
+        const gap = Math.hypot(pose.x - peer.x, pose.z - peer.z);
+        if (gap > 80) {
+          peer.x = pose.x;
+          peer.z = pose.z;
+          peer.yaw = pose.yaw;
+          peer.speed = pose.speed;
+        } else {
+          const glide = 1 - Math.exp(-dt * 14);
+          peer.x += (pose.x - peer.x) * glide;
+          peer.z += (pose.z - peer.z) * glide;
+          peer.yaw = wrap(peer.yaw + wrap(pose.yaw - peer.yaw) * glide);
+          peer.speed += (pose.speed - peer.speed) * glide;
+        }
         if (pose.hp < peer.hp) peer.hp = Math.max(0, pose.hp);
-        peer.speed = pose.speed;
         aimPeer(peer);
         if (ship.started && !wreck.sinking && peer.hp > 0) {
           const dx = ship.x - peer.x;

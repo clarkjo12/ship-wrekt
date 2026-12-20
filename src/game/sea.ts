@@ -55,7 +55,7 @@ function showShips(list: SeaShip[]) {
 
 type Snap = { t: number; ships: SeaShip[] };
 const history: Snap[] = [];
-const local = { ready: false, x: 0, z: 0, yaw: 0, speed: 0 };
+const local = { ready: false, id: "", x: 0, z: 0, yaw: 0, speed: 0 };
 let glideLeft = 0;
 
 function wrap(angle: number) {
@@ -99,6 +99,7 @@ export function glideFrame(dt: number) {
     const me = selfShip();
     if (!me) return null;
     local.ready = true;
+    local.id = me.id;
     local.x = me.x;
     local.z = me.z;
     local.yaw = me.yaw;
@@ -114,7 +115,31 @@ export function glideFrame(dt: number) {
     glideLeft -= step;
   }
   const me = selfShip();
-  if (me) ship.hp = me.hp;
+  if (me) {
+    if (!local.ready || local.id !== me.id) {
+      local.ready = true;
+      local.id = me.id;
+      local.x = me.x;
+      local.z = me.z;
+      local.yaw = me.yaw;
+      local.speed = me.speed;
+    } else {
+      const gap = Math.hypot(me.x - local.x, me.z - local.z);
+      if (gap > 60) {
+        local.x = me.x;
+        local.z = me.z;
+        local.yaw = me.yaw;
+        local.speed = me.speed;
+      } else {
+        const pull = 1 - Math.exp(-Math.min(dt, 0.05) * 2.4);
+        local.x += (me.x - local.x) * pull;
+        local.z += (me.z - local.z) * pull;
+        local.yaw += wrap(me.yaw - local.yaw) * pull;
+        local.speed += (me.speed - local.speed) * pull;
+      }
+    }
+    ship.hp = me.hp;
+  }
   const fx = -Math.sin(local.yaw);
   const fz = -Math.cos(local.yaw);
   ship.x = local.x;
