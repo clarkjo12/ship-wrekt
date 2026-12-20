@@ -83,25 +83,69 @@ function applyWorld(data: { id?: string; seat?: "play" | "queue"; ahead?: number
     shot.active = false;
     return;
   }
-  const fx = -Math.sin(me.yaw);
-  const fz = -Math.cos(me.yaw);
-  ship.x = me.x;
-  ship.z = me.z;
+  ship.hp = me.hp;
+}
+
+const helm = { id: "", x: 0, z: 0, yaw: 0, speed: 0 };
+
+function wrapYaw(angle: number) {
+  while (angle > Math.PI) angle -= Math.PI * 2;
+  while (angle < -Math.PI) angle += Math.PI * 2;
+  return angle;
+}
+
+/** Draw the local carrier from the keys, then ease it toward the server so packets don't hitch. */
+export function smoothSea(dt: number) {
+  const me = selfShip();
+  if (!me || sea.seat !== "play") return null;
+  const step = Math.min(0.05, Math.max(0, dt));
+  if (helm.id !== me.id) {
+    helm.id = me.id;
+    helm.x = me.x;
+    helm.z = me.z;
+    helm.yaw = me.yaw;
+    helm.speed = me.speed;
+  }
+  const controls = readControls();
+  const target = controls.boostHeld ? 28 : controls.throttle * 16;
+  helm.speed += (target - helm.speed) * Math.min(1, step * 0.9);
+  const rate = controls.steer * 0.55 * (0.45 + Math.min(1, Math.abs(helm.speed) / 16));
+  helm.yaw += rate * step;
+  helm.x += -Math.sin(helm.yaw) * helm.speed * step;
+  helm.z += -Math.cos(helm.yaw) * helm.speed * step;
+  const gap = Math.hypot(me.x - helm.x, me.z - helm.z);
+  if (gap > 60) {
+    helm.x = me.x;
+    helm.z = me.z;
+    helm.yaw = me.yaw;
+    helm.speed = me.speed;
+  } else {
+    const pull = 1 - Math.exp(-step * 2.4);
+    helm.x += (me.x - helm.x) * pull;
+    helm.z += (me.z - helm.z) * pull;
+    helm.yaw += wrapYaw(me.yaw - helm.yaw) * pull;
+    helm.speed += (me.speed - helm.speed) * pull;
+  }
+  const fx = -Math.sin(helm.yaw);
+  const fz = -Math.cos(helm.yaw);
+  ship.x = helm.x;
+  ship.z = helm.z;
   ship.y = 1.6;
-  ship.yaw = me.yaw;
+  ship.yaw = helm.yaw;
   ship.fx = fx;
   ship.fz = fz;
-  ship.rx = Math.cos(me.yaw);
-  ship.rz = -Math.sin(me.yaw);
+  ship.rx = Math.cos(helm.yaw);
+  ship.rz = -Math.sin(helm.yaw);
+  ship.speed = helm.speed;
+  ship.knots = helm.speed * 1.94384;
+  ship.heading = (((-helm.yaw * 180) / Math.PI) + 360) % 360;
   ship.hp = me.hp;
-  ship.speed = me.speed;
-  ship.knots = me.speed * 1.94384;
-  ship.heading = (((-me.yaw * 180) / Math.PI) + 360) % 360;
-  const half = me.yaw * 0.5;
+  const half = helm.yaw * 0.5;
   ship.qx = 0;
   ship.qy = Math.sin(half);
   ship.qz = 0;
   ship.qw = Math.cos(half);
+  return helm;
 }
 
 export function connectSea(name: string) {
@@ -144,7 +188,7 @@ export function connectSea(name: string) {
         torpedo: controls.torpedoHeld,
       }),
     );
-  }, 50);
+  }, 16);
 }
 
 export function selfShip() {

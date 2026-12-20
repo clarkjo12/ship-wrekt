@@ -50,7 +50,7 @@ import {
   wreck,
 } from "@/game/sim";
 import { lobby } from "@/game/lobby";
-import { sea, selfShip } from "@/game/sea";
+import { sea, smoothSea } from "@/game/sea";
 import { waveHeight, waveVelocityY } from "@/game/waves";
 import { CARRIER_BOXES, buildCarrier, jetTouchesCarrier } from "@/components/helm/parts";
 import { DeckJets, RunwayLights } from "@/components/helm/phantom";
@@ -699,15 +699,15 @@ export function Ship() {
     if (!rb) return;
     const dt = Math.min(delta, 0.05);
     if (sea.on) {
-      const me = selfShip();
+      const drawn = smoothSea(dt);
       rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
       rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
-      if (!me || sea.seat !== "play") {
+      if (!drawn || sea.seat !== "play") {
         rb.setTranslation({ x: 0, y: -80, z: 0 }, true);
         return;
       }
-      const half = me.yaw * 0.5;
-      rb.setTranslation({ x: me.x, y: 1.6, z: me.z }, true);
+      const half = drawn.yaw * 0.5;
+      rb.setTranslation({ x: drawn.x, y: 1.6, z: drawn.z }, true);
       rb.setRotation({ x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) }, true);
       return;
     }
