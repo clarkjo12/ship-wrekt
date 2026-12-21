@@ -3,15 +3,17 @@
  * damage, and the queue. One WebSocket each, at /sea. No browser-to-browser link.
  *
  *   PORT=8090 node match/sea.mjs
+ *   WORLD_R=947 for the current preview client. The shipped disc is 1114
+ *   unless WORLD_R is set, so a redeploy matches the live client.
  */
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createServer } from "node:http";
+import { createServer, request as forward } from "node:http";
 import { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.PORT || 8090);
-const WORLD_R = 1114;
+const WORLD_R = Number(process.env.WORLD_R || 1114);
 const MAX_HP = 540;
 const SEATS = 3;
 const TICK = 1 / 60;
@@ -20,51 +22,158 @@ const MINE_DAMAGE = 76;
 const TORPEDO_RELOAD = 15;
 const TORPEDO_SPEED = 46;
 const TORPEDO_DAMAGE = 180;
+const SPAWN_RIM = WORLD_R - 320;
+const CALM = 14;
+const STANDOFF = 520;
+const BOOST_BURN = 5;
+const BOOST_COOLDOWN = 0.75;
+const BOOST_REFILL = 8;
+
+const PHONETIC = [
+  "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel",
+  "India", "Juliet", "Kilo", "Lima", "Mike", "November", "Oscar", "Papa",
+  "Quebec", "Romeo", "Sierra", "Tango", "Uniform", "Victor", "Whiskey",
+  "Xray", "Yankee", "Zulu",
+];
 
 const humans = [];
 const ships = new Map();
 const mines = [];
 const torpedoes = [];
+const feed = [];
 let nextBot = 1;
+let feedSerial = 1;
 
 function yawVec(yaw) {
   return { fx: -Math.sin(yaw), fz: -Math.cos(yaw) };
 }
 
+function wrap(angle) {
+  while (angle > Math.PI) angle -= Math.PI * 2;
+  while (angle < -Math.PI) angle += Math.PI * 2;
+  return angle;
+}
+
+function callsign() {
+  const taken = new Set([...ships.values()].map((ship) => ship.name));
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const word = PHONETIC[Math.floor(Math.random() * PHONETIC.length)];
+    const hull = String(Math.floor(Math.random() * 1000)).padStart(3, "0");
+    const name = `${word}-${hull}`;
+    if (!taken.has(name)) return name;
+  }
+  return `Sierra-${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}`;
+}
+
+function living(exceptId) {
+  return [...ships.values()].filter((ship) => ship.id !== exceptId && ship.hp > 0 && ship.playing);
+}
+
+/** Farthest point on the inner rim from every living hull. Never the 80–300 pile. */
+function spawnSpot(others) {
+  if (others.length === 0) {
+    const ang = Math.random() * Math.PI * 2;
+    return { x: Math.cos(ang) * SPAWN_RIM, z: Math.sin(ang) * SPAWN_RIM };
+  }
+  let best = null;
+  let bestGap = -1;
+  for (let ring = 0; ring < 4; ring++) {
+    const radius = SPAWN_RIM * (1 - ring * 0.06);
+    for (let i = 0; i < 180; i++) {
+      const ang = (i / 180) * Math.PI * 2 + ring * 0.02;
+      const x = Math.cos(ang) * radius;
+      const z = Math.sin(ang) * radius;
+      let gap = 1e9;
+      for (const other of others) gap = Math.min(gap, Math.hypot(other.x - x, other.z - z));
+      if (gap > bestGap) {
+        bestGap = gap;
+        best = { x, z };
+      }
+    }
+  }
+  return best;
+}
+
 function makeShip(id, name, bot) {
-  const yaw = Math.random() * Math.PI * 2;
-  const dist = 80 + Math.random() * 220;
-  const ang = Math.random() * Math.PI * 2;
+  const spot = spawnSpot(living(id));
+  const x = spot.x;
+  const z = spot.z;
   return {
     id,
     name,
     bot,
-    x: Math.cos(ang) * dist,
-    z: Math.sin(ang) * dist,
-    yaw,
+    x,
+    z,
+    yaw: Math.atan2(x, z),
     speed: 8,
     hp: MAX_HP,
     maxHp: MAX_HP,
     throttle: 0,
     steer: 0,
     boost: false,
+    wantBoost: false,
+    boostTank: 1,
+    boostWait: 0,
+    boostArm: false,
     mineWait: 2,
     torpedoWait: 4,
     playing: true,
+    sunkAge: 0,
+    calm: CALM,
+    credited: false,
+    kills: 0,
   };
 }
 
-function playingShips() {
-  return [...ships.values()].filter((ship) => ship.playing && ship.hp > 0);
+function sinking(ship) {
+  return ship.hp <= 0 && ship.sunkAge < 8.2;
+}
+
+function credit(victim, killerId) {
+  if (victim.hp > 0 || victim.credited) return;
+  victim.credited = true;
+  const killer = killerId ? ships.get(killerId) : null;
+  const name = killer && killer.id !== victim.id ? killer.name : "Falls";
+  if (killer && killer.id !== victim.id) killer.kills += 1;
+  feed.unshift({ id: feedSerial++, killer: name, victim: victim.name });
+  if (feed.length > 8) feed.pop();
+}
+
+function markSunk(ship, killerId) {
+  if (ship.hp > 0) return;
+  ship.hp = 0;
+  ship.speed = 0;
+  ship.throttle = 0;
+  credit(ship, killerId);
+}
+
+function stepBoost(ship, dt, want) {
+  const dry = ship.boostArm && ship.boostTank < 0.2;
+  if (want && ship.boostTank > 0.001 && !dry) {
+    ship.boostTank = Math.max(0, ship.boostTank - dt / BOOST_BURN);
+    ship.boost = ship.boostTank > 0.001;
+    ship.boostWait = BOOST_COOLDOWN;
+    if (ship.boostTank <= 0.001) ship.boostArm = true;
+    return;
+  }
+  ship.boost = false;
+  if (want && ship.boostArm) {
+    ship.boostTank = Math.min(1, ship.boostTank + dt / BOOST_REFILL);
+    if (ship.boostTank >= 0.2) ship.boostArm = false;
+    return;
+  }
+  ship.boostWait = Math.max(0, ship.boostWait - dt);
+  if (!want) ship.boostArm = false;
+  if (!want && ship.boostWait <= 0) ship.boostTank = Math.min(1, ship.boostTank + dt / BOOST_REFILL);
 }
 
 function fillBots() {
   const pilots = humans.filter((human) => human.seat === "play");
   const need = Math.max(0, SEATS - pilots.length);
-  const bots = [...ships.values()].filter((ship) => ship.bot && ship.playing && ship.hp > 0);
+  const bots = [...ships.values()].filter((ship) => ship.bot && ship.playing && (ship.hp > 0 || sinking(ship)));
   while (bots.length < need) {
     const id = `bot-${nextBot++}`;
-    const ship = makeShip(id, `Bot-${100 + nextBot}`, true);
+    const ship = makeShip(id, callsign(), true);
     ships.set(id, ship);
     bots.push(ship);
   }
@@ -79,12 +188,14 @@ function assignSeats() {
   });
   for (const human of humans) {
     if (human.seat === "play") {
-      if (!ships.has(human.id) || ships.get(human.id).hp <= 0) {
-        const ship = makeShip(human.id, human.name, false);
-        ships.set(human.id, ship);
+      const current = ships.get(human.id);
+      if (!current) {
+        ships.set(human.id, makeShip(human.id, human.name, false));
+      } else if (current.hp <= 0 && !sinking(current)) {
+        ships.set(human.id, makeShip(human.id, human.name, false));
       } else {
-        ships.get(human.id).playing = true;
-        ships.get(human.id).name = human.name;
+        current.playing = true;
+        current.name = human.name;
       }
     } else if (ships.has(human.id)) {
       ships.delete(human.id);
@@ -105,6 +216,7 @@ function bench(id) {
 function stepBots(dt) {
   for (const ship of ships.values()) {
     if (!ship.bot || ship.hp <= 0) continue;
+    ship.calm = Math.max(0, ship.calm - dt);
     let nearest = null;
     let best = 1e9;
     for (const other of ships.values()) {
@@ -115,29 +227,92 @@ function stepBots(dt) {
         nearest = other;
       }
     }
-    ship.throttle = 1;
-    ship.boost = best < 280 && best > 40;
-    if (nearest) {
-      const want = Math.atan2(-(nearest.x - ship.x), -(nearest.z - ship.z));
-      let delta = want - ship.yaw;
-      while (delta > Math.PI) delta -= Math.PI * 2;
-      while (delta < -Math.PI) delta += Math.PI * 2;
-      ship.steer = Math.max(-1, Math.min(1, delta * 2));
+    const side = ship.id.charCodeAt(ship.id.length - 1) % 2 === 0 ? 1 : -1;
+    let wantBoost = false;
+    if (ship.calm > 0 || !nearest) {
+      const radius = Math.hypot(ship.x, ship.z);
+      ship.throttle = 0.45;
+      ship.steer = radius > SPAWN_RIM - 20 ? side * 0.35 : 0.1 * side;
+    } else {
+      const aimX = nearest.x;
+      const aimZ = nearest.z;
+      const want = Math.atan2(-(aimX - ship.x), -(aimZ - ship.z));
+      const delta = wrap(want - ship.yaw);
+      if (best < STANDOFF) {
+        ship.steer = side;
+        ship.throttle = 0.4;
+        wantBoost = false;
+      } else {
+        ship.steer = Math.max(-1, Math.min(1, delta * 1.4));
+        ship.throttle = 0.62;
+        wantBoost = best > 860 && best < 1400 && Math.abs(delta) < 0.35;
+      }
       ship.torpedoWait -= dt;
-      if (ship.torpedoWait <= 0 && best > 60 && best < 520 && Math.abs(delta) < 0.25) {
+      if (ship.torpedoWait <= 0 && best > 300 && best < 640 && Math.abs(delta) < 0.28) {
         const { fx, fz } = yawVec(ship.yaw);
-        torpedoes.push({ x: ship.x, z: ship.z, fx, fz, by: ship.name, owner: ship.id, age: 0 });
+        torpedoes.push({
+          x: ship.x + fx * 22,
+          z: ship.z + fz * 22,
+          fx,
+          fz,
+          by: ship.name,
+          owner: ship.id,
+          age: 0,
+        });
         ship.torpedoWait = TORPEDO_RELOAD;
       }
-    } else {
-      ship.steer = 0;
+      if (ship.mineWait <= 0 && best < 160 && Math.abs(delta) > 1.2) {
+        const { fx, fz } = yawVec(ship.yaw);
+        mines.push({ x: ship.x - fx * 22, z: ship.z - fz * 22, owner: ship.id, age: 0 });
+        ship.mineWait = MINE_RELOAD;
+      }
+    }
+    stepBoost(ship, dt, wantBoost);
+  }
+}
+
+function shoveBots() {
+  const live = [...ships.values()].filter((ship) => ship.hp > 0);
+  const min = 220;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const a = live[i];
+        const b = live[j];
+        if (!a.bot && !b.bot) continue;
+        let dx = b.x - a.x;
+        let dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        if (dist >= min) continue;
+        dx /= dist;
+        dz /= dist;
+        const need = min - dist;
+        if (a.bot && b.bot) {
+          a.x -= dx * need * 0.5;
+          a.z -= dz * need * 0.5;
+          b.x += dx * need * 0.5;
+          b.z += dz * need * 0.5;
+        } else if (a.bot) {
+          a.x -= dx * need;
+          a.z -= dz * need;
+        } else {
+          b.x += dx * need;
+          b.z += dz * need;
+        }
+      }
     }
   }
 }
 
 function stepShips(dt) {
   for (const ship of ships.values()) {
-    if (ship.hp <= 0) continue;
+    if (ship.hp <= 0) {
+      ship.sunkAge += dt;
+      ship.speed = 0;
+      ship.throttle = 0;
+      continue;
+    }
+    if (!ship.bot) stepBoost(ship, dt, ship.wantBoost);
     const target = ship.boost ? 28 : ship.throttle * 16;
     ship.speed += (target - ship.speed) * Math.min(1, dt * 0.9);
     const rate = ship.steer * 0.55 * (0.45 + Math.min(1, Math.abs(ship.speed) / 16));
@@ -146,9 +321,24 @@ function stepShips(dt) {
     ship.x += fx * ship.speed * dt;
     ship.z += fz * ship.speed * dt;
     ship.mineWait = Math.max(0, ship.mineWait - dt);
-    ship.torpedoWait = Math.max(0, ship.torpedoWait - dt);
-    if (Math.hypot(ship.x, ship.z) > WORLD_R - 6) ship.hp = 0;
+    if (!ship.bot) ship.torpedoWait = Math.max(0, ship.torpedoWait - dt);
+    if (Math.hypot(ship.x, ship.z) > WORLD_R - 6) {
+      ship.hp = 0;
+      markSunk(ship, null);
+    }
   }
+  shoveBots();
+}
+
+function hullHit(ship, x, z) {
+  const { fx, fz } = yawVec(ship.yaw);
+  const rx = -fz;
+  const rz = fx;
+  const dx = x - ship.x;
+  const dz = z - ship.z;
+  const beam = dx * rx + dz * rz;
+  const along = -(dx * fx + dz * fz);
+  return Math.abs(beam) < 5.4 && along > -15.9 && along < 16.2;
 }
 
 function stepWeapons(dt) {
@@ -159,10 +349,13 @@ function stepWeapons(dt) {
     for (const ship of ships.values()) {
       if (ship.hp <= 0) continue;
       if (ship.id === mine.owner && mine.age < 1.2) continue;
-      if (Math.hypot(ship.x - mine.x, ship.z - mine.z) < 16) hit = ship;
+      if (hullHit(ship, mine.x, mine.z) || Math.hypot(ship.x - mine.x, ship.z - mine.z) < 14) hit = ship;
     }
     if (!hit && mine.age < 40) continue;
-    if (hit) hit.hp -= MINE_DAMAGE;
+    if (hit) {
+      hit.hp -= MINE_DAMAGE;
+      if (hit.hp <= 0) markSunk(hit, mine.owner);
+    }
     mines.splice(i, 1);
   }
   for (let i = torpedoes.length - 1; i >= 0; i--) {
@@ -173,16 +366,19 @@ function stepWeapons(dt) {
     let hit = null;
     for (const ship of ships.values()) {
       if (ship.hp <= 0 || ship.id === fish.owner) continue;
-      if (Math.hypot(ship.x - fish.x, ship.z - fish.z) < 10) hit = ship;
+      if (hullHit(ship, fish.x, fish.z) || Math.hypot(ship.x - fish.x, ship.z - fish.z) < 10) hit = ship;
     }
-    if (hit) hit.hp -= TORPEDO_DAMAGE;
+    if (hit) {
+      hit.hp -= TORPEDO_DAMAGE;
+      if (hit.hp <= 0) markSunk(hit, fish.owner);
+    }
     if (hit || fish.age > 18 || Math.hypot(fish.x, fish.z) > WORLD_R) torpedoes.splice(i, 1);
   }
 }
 
 function reap() {
   for (const ship of [...ships.values()]) {
-    if (ship.hp > 0) continue;
+    if (ship.hp > 0 || sinking(ship)) continue;
     if (ship.bot) {
       ships.delete(ship.id);
       continue;
@@ -193,11 +389,14 @@ function reap() {
 }
 
 function snapshot(human) {
+  const mine = ships.get(human.id);
   return {
     t: "world",
     id: human.id,
     seat: human.seat,
     ahead: human.ahead,
+    kills: mine?.kills ?? 0,
+    feed,
     ships: [...ships.values()].map((ship) => ({
       id: ship.id,
       name: ship.name,
@@ -207,16 +406,17 @@ function snapshot(human) {
       yaw: ship.yaw,
       hp: Math.max(0, ship.hp),
       speed: ship.speed,
+      kills: ship.kills,
     })),
   };
 }
 
 function applyInput(human, input) {
   const ship = ships.get(human.id);
-  if (!ship || human.seat !== "play") return;
+  if (!ship || human.seat !== "play" || ship.hp <= 0) return;
   ship.throttle = Math.max(-1, Math.min(1, Number(input.throttle) || 0));
   ship.steer = Math.max(-1, Math.min(1, Number(input.steer) || 0));
-  ship.boost = Boolean(input.boost);
+  ship.wantBoost = Boolean(input.boost);
   if (input.mine && ship.mineWait <= 0) {
     const { fx, fz } = yawVec(ship.yaw);
     mines.push({ x: ship.x - fx * 22, z: ship.z - fz * 22, owner: ship.id, age: 0 });
@@ -224,7 +424,15 @@ function applyInput(human, input) {
   }
   if (input.torpedo && ship.torpedoWait <= 0) {
     const { fx, fz } = yawVec(ship.yaw);
-    torpedoes.push({ x: ship.x, z: ship.z, fx, fz, by: ship.name, owner: ship.id, age: 0 });
+    torpedoes.push({
+      x: ship.x + fx * 22,
+      z: ship.z + fz * 22,
+      fx,
+      fz,
+      by: ship.name,
+      owner: ship.id,
+      age: 0,
+    });
     ship.torpedoWait = TORPEDO_RELOAD;
   }
 }
@@ -264,7 +472,7 @@ function attach(socket) {
   humans.push(human);
   sockets.set(id, socket);
   assignSeats();
-  send(socket, { t: "welcome", id });
+  send(socket, { ...snapshot(human), t: "welcome" });
   socket.on("message", (raw) => {
     try {
       const msg = JSON.parse(String(raw));
@@ -274,11 +482,11 @@ function attach(socket) {
         if (ship) ship.name = human.name;
       }
       if (msg.t === "in") {
-        const mine = Boolean(msg.mine) && !human.mineEdge;
-        const torpedo = Boolean(msg.torpedo) && !human.torpedoEdge;
+        const mineDown = Boolean(msg.mine) && !human.mineEdge;
+        const torpedoDown = Boolean(msg.torpedo) && !human.torpedoEdge;
         human.mineEdge = Boolean(msg.mine);
         human.torpedoEdge = Boolean(msg.torpedo);
-        applyInput(human, { ...msg, mine, torpedo });
+        applyInput(human, { ...msg, mine: mineDown, torpedo: torpedoDown });
       }
     } catch {
       /* ignore a bad frame */
@@ -295,8 +503,9 @@ function attach(socket) {
   socket.on("error", drop);
 }
 
-const pageFile = join(dirname(fileURLToPath(import.meta.url)), "index.html");
-const publicDir = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
+const here = dirname(fileURLToPath(import.meta.url));
+const pageFile = join(here, "index.html");
+const publicDir = resolve(here, "..", "public");
 const types = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -333,8 +542,25 @@ const http = createServer((req, res) => {
       return;
     }
   }
-  res.writeHead(404, { "content-type": "text/plain" });
-  res.end("not found");
+  const upstream = forward(
+    {
+      hostname: "127.0.0.1",
+      port: 8080,
+      path: req.url,
+      method: req.method,
+      headers: req.headers,
+    },
+    (up) => {
+      res.writeHead(up.statusCode || 502, up.headers);
+      up.pipe(res);
+    },
+  );
+  upstream.on("error", () => {
+    if (res.headersSent) return;
+    res.writeHead(404, { "content-type": "text/plain" });
+    res.end("not found");
+  });
+  req.pipe(upstream);
 });
 
 const wss = new WebSocketServer({ noServer: true });
@@ -348,5 +574,5 @@ http.on("upgrade", (req, socket, head) => {
 });
 
 http.listen(PORT, "0.0.0.0", () => {
-  console.log(`[sea] listening on ${PORT}`);
+  console.log(`[sea] listening on ${PORT} world ${WORLD_R}`);
 });
