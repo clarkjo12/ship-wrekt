@@ -3,6 +3,8 @@ import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import { shot } from "@/game/sim";
+import { skyAngle } from "@/game/sky";
+import { glow } from "@/game/glow";
 import { JET_SPOTS } from "@/components/helm/parts";
 
 const URL = "/models/phantom.glb";
@@ -40,7 +42,32 @@ function lift(hex: string) {
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
-function Lamp({
+export function nightAmount(time: number) {
+  const elev = Math.sin(skyAngle(time));
+  return 1 - THREE.MathUtils.smoothstep(elev, -0.2, 0.16);
+}
+
+export function fadeNight(node: THREE.Object3D, time: number, gain = 1, pulse = 0, nightLock = -1) {
+  const night = nightLock >= 0 ? nightLock : nightAmount(time);
+  const bright = Math.max(0, gain);
+  const blink = pulse > 0 ? 0.5 + 0.5 * Math.sin(time * pulse) : 1;
+  node.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const lamp = obj.userData.glow;
+    if (typeof lamp !== "number") return;
+    const material = obj.material;
+    if (!(material instanceof THREE.MeshBasicMaterial)) return;
+    if (!(obj.userData.baseColor instanceof THREE.Color)) obj.userData.baseColor = material.color.clone();
+    const base = obj.userData.baseColor as THREE.Color;
+    material.color.copy(base);
+    if (bright > 1) material.color.lerp(WHITE, Math.min(0.8, (bright - 1) / 3));
+    obj.visible = night > 0.02 && bright > 0.01;
+    material.opacity = Math.min(1, lamp * night * bright * blink);
+    obj.scale.setScalar(Math.max(0.2, Math.sqrt(Math.max(bright, 0.01))));
+  });
+}
+
+export function Lamp({
   position,
   color,
   size = 0.037,
@@ -63,26 +90,33 @@ function Lamp({
   );
 }
 
-function useNightFade(ref: RefObject<THREE.Group | null>) {
+const WHITE = new THREE.Color("#ffffff");
+
+function useNightFade(ref: RefObject<THREE.Group | null>, gain = () => 1) {
   useFrame(({ clock }) => {
     const node = ref.current;
     if (!node) return;
-    const elev = Math.sin(((clock.elapsedTime % 240) / 240) * Math.PI * 2);
-    const night = 1 - THREE.MathUtils.smoothstep(elev, -0.2, 0.16);
-    node.visible = night > 0.02;
+    const night = nightAmount(clock.elapsedTime);
+    const bright = Math.max(0, gain());
+    node.visible = night > 0.02 && bright > 0.01;
     node.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
       const material = obj.material;
       if (!(material instanceof THREE.MeshBasicMaterial)) return;
       const glow = typeof obj.userData.glow === "number" ? obj.userData.glow : 1;
-      material.opacity = glow * night;
+      if (!(obj.userData.baseColor instanceof THREE.Color)) obj.userData.baseColor = material.color.clone();
+      const base = obj.userData.baseColor as THREE.Color;
+      material.color.copy(base);
+      if (bright > 1) material.color.lerp(WHITE, Math.min(0.8, (bright - 1) / 3));
+      material.opacity = Math.min(1, glow * night * bright);
+      obj.scale.setScalar(Math.max(0.2, Math.sqrt(bright)));
     });
   });
 }
 
 function NavLights() {
   const ref = useRef<THREE.Group>(null);
-  useNightFade(ref);
+  useNightFade(ref, () => glow.jet);
   return (
     <group ref={ref} visible={false}>
       <Lamp position={[-0.72, 0.34, 0.5]} color="#ff2a2a" />
@@ -105,7 +139,7 @@ const RUNWAY: ReadonlyArray<readonly [number, number, number, string]> = [
 
 export function RunwayLights() {
   const ref = useRef<THREE.Group>(null);
-  useNightFade(ref);
+  useNightFade(ref, () => glow.boat);
   return (
     <group ref={ref} visible={false}>
       {RUNWAY.map((lamp) => (

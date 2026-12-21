@@ -121,6 +121,23 @@ export function playGun() {
   burst(0.04, 0.9, "lowpass", 160 + Math.random() * 30, 0.5, 0.05);
 }
 
+export function playEject() {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  burst(0.12, 0.35, "highpass", 1400, 0.7, 0.045);
+  const osc = ctx.createOscillator();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(180, now);
+  osc.frequency.exponentialRampToValueAtTime(460, now + 0.28);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.035, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 0.46);
+}
+
 export function playStrike(pitch = 1) {
   if (!ctx) return;
   const now = ctx.currentTime;

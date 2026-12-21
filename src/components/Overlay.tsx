@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Compass } from "lucide-react";
 import { startEngine } from "@/game/audio";
-import { acknowledgeHeld, debugOpen, focusHelm, inputAxes, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
+import { skyHold } from "@/game/sky";
+import { glow } from "@/game/glow";
+import { acknowledgeHeld, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
 import { installCrashLog, perf, perfLines } from "@/game/perf";
-import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, killNotes, planeNotes, resetTune, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
+import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, killNotes, planeNotes, resetTune, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
 import { Online } from "@/components/Online";
 import { lobby } from "@/game/lobby";
 import { peers, sorties } from "@/game/peers";
@@ -73,6 +75,7 @@ type Snap = {
     by: number;
     hp: number;
     maxHp: number;
+    kills: number;
   }>;
 };
 
@@ -152,6 +155,7 @@ function readSnap(): Snap {
         by: -(dx * ship.fx + dz * ship.fz) * range,
         hp: peer.hp,
         maxHp: peer.maxHp,
+        kills: peer.kills,
       };
     }),
   };
@@ -291,6 +295,73 @@ function TuneMenu() {
   );
 }
 
+const LIGHT_ROWS: Array<{ key: keyof typeof glow; label: string }> = [
+  { key: "jet", label: "Jet lights" },
+  { key: "flame", label: "Boost flame" },
+  { key: "mine", label: "Mine light" },
+  { key: "bomb", label: "Bomb light" },
+  { key: "boat", label: "Boat lights" },
+  { key: "chute", label: "Parachute light" },
+  { key: "raft", label: "Health raft light" },
+];
+
+function LightMenu() {
+  const [, bump] = useState(0);
+  return (
+    <aside className="debug-card lights-card">
+      <p className="debug-title">Lights · 7 hides</p>
+      <label className={skyHold.on ? "debug-row is-dirty" : "debug-row"}>
+        <span>Day to night</span>
+        <span>{skyHold.on ? skyHold.t.toFixed(2) : "auto"}</span>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.01}
+          value={skyHold.t}
+          onInput={(event) => {
+            skyHold.t = Number(event.currentTarget.value);
+            skyHold.on = true;
+            bump((n) => n + 1);
+          }}
+        />
+      </label>
+      {skyHold.on ? (
+        <button
+          type="button"
+          className="btn btn-ghost debug-reset"
+          onClick={() => {
+            skyHold.on = false;
+            bump((n) => n + 1);
+          }}
+        >
+          Resume cycle
+        </button>
+      ) : null}
+      {LIGHT_ROWS.map((row) => {
+        const dirty = Math.abs(glow[row.key] - 1) > 0.02;
+        return (
+          <label key={row.key} className={dirty ? "debug-row is-dirty" : "debug-row"}>
+            <span>{row.label}</span>
+            <span>{glow[row.key].toFixed(2)}</span>
+            <input
+              type="range"
+              min={0}
+              max={4}
+              step={0.05}
+              value={glow[row.key]}
+              onInput={(event) => {
+                glow[row.key] = Number(event.currentTarget.value);
+                bump((n) => n + 1);
+              }}
+            />
+          </label>
+        );
+      })}
+    </aside>
+  );
+}
+
 function clock(seconds: number) {
   const safe = Math.max(0, seconds);
   const mins = Math.floor(safe / 60);
@@ -310,14 +381,28 @@ export function Overlay() {
   const [started, setStarted] = useState(() => ship.started);
   const [best, setBest] = useState(0);
   const [name, setName] = useState(ship.name);
+  const [hull, setHull] = useState(ship.hull);
   const [snap, setSnap] = useState<Snap>(() => readSnap());
   const [debug, setDebug] = useState(false);
   const [stats, setStats] = useState(false);
+  const [lights, setLights] = useState(false);
+
+  useEffect(() => {
+    const rolled = adoptPlayerSign();
+    setName(rolled.name);
+    setHull(rolled.hull);
+  }, []);
 
   useEffect(() => {
     const sync = () => setDebug(debugOpen);
     window.addEventListener("keel-debug", sync);
     return () => window.removeEventListener("keel-debug", sync);
+  }, []);
+
+  useEffect(() => {
+    const sync = () => setLights(lightsOpen);
+    window.addEventListener("keel-lights", sync);
+    return () => window.removeEventListener("keel-lights", sync);
   }, []);
 
   useEffect(() => {
@@ -347,40 +432,38 @@ export function Overlay() {
   }, [started, snap.over, snap.score, best]);
 
   const begin = () => {
-    if (ship.started) {
-      setStarted(true);
-      return;
-    }
     const trimmed = name.trim().slice(0, 18);
-    ship.name = trimmed || ship.name;
-    savePlayerName(ship.name);
+    if (trimmed) ship.name = trimmed;
     ship.pendingDrop = true;
     ship.started = true;
     setStarted(true);
-    startEngine();
-    acknowledgeHeld();
+    try {
+      savePlayerName(ship.name);
+    } catch {
+      /* name can still be used this session */
+    }
+    try {
+      startEngine();
+    } catch {
+      /* sound is optional */
+    }
+    try {
+      acknowledgeHeld();
+    } catch {
+      /* edges catch up on the next press */
+    }
     window.setTimeout(focusHelm, 0);
   };
 
   useEffect(() => {
     if (started) return;
-    const button = document.querySelector<HTMLButtonElement>("button.play-btn");
-    const start = (event: Event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      begin();
-    };
-    button?.addEventListener("pointerdown", start);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Enter") return;
+      if (event.key !== "Enter" || ship.started) return;
       event.preventDefault();
       begin();
     };
     window.addEventListener("keydown", onKey);
-    return () => {
-      button?.removeEventListener("pointerdown", start);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [started, name]);
 
   const heading = String(Math.round(snap.heading)).padStart(3, "0");
@@ -393,7 +476,7 @@ export function Overlay() {
       {!started ? (
         <div className="scrim">
           <section className="panel">
-            <p className="kicker">CVN-{ship.hull}</p>
+            <p className="kicker">CVN-{hull}</p>
             <h1 className="title">Ship-Wrekt</h1>
             <label className="field-label" htmlFor="ship-name">
               Ship name
@@ -412,7 +495,18 @@ export function Overlay() {
                 begin();
               }}
             />
-            <button type="button" className="btn btn-primary play-btn" onClick={begin}>
+            <button
+              type="button"
+              className="btn btn-primary play-btn"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                begin();
+              }}
+              onClick={(event) => {
+                event.preventDefault();
+                begin();
+              }}
+            >
               Deploy carrier
             </button>
             <p className="legend legend-inline">
@@ -489,7 +583,7 @@ export function Overlay() {
             <ul>
               <li className="board-you">
                 <span>{snap.name}</span>
-                <span>{Math.ceil(snap.hp)}</span>
+                <span>{snap.killCount} kills</span>
                 <span className="board-track" aria-hidden="true">
                   <span
                     style={{
@@ -502,7 +596,7 @@ export function Overlay() {
               {snap.others.map((peer) => (
                 <li key={peer.id}>
                   <span>{peer.name}</span>
-                  <span>{peer.hp <= 0 ? "sunk" : `${peer.meters} m`}</span>
+                  <span>{peer.hp <= 0 ? "sunk" : `${peer.kills} kills`}</span>
                   <span className="board-track" aria-hidden="true">
                     <span
                       style={{
@@ -795,6 +889,7 @@ export function Overlay() {
             </div>
           ) : null}
           {debug ? <TuneMenu /> : null}
+          {lights ? <LightMenu /> : null}
           {stats ? <StatsMenu /> : null}
           <p className="legend">
             {snap.sinking

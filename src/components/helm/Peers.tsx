@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { shot } from "@/game/sim";
 import { peers, sorties, stepPeers } from "@/game/peers";
-import { waveHeight } from "@/game/waves";
+import { surfacePose } from "@/game/waves";
 import { buildCarrier } from "@/components/helm/parts";
 import { DeckJets, Phantom, RunwayLights } from "@/components/helm/phantom";
 import { HullBar, HullFire } from "@/components/helm/Stage";
@@ -133,15 +133,13 @@ export function Peers() {
     });
     const flying = shot.active;
     for (const tag of tags) {
-      if (!flying) {
-        tag.scale.set(14, 3.5, 1);
-        tag.position.y = 12;
-        continue;
-      }
       tag.getWorldPosition(tagAnchor);
-      const grow = THREE.MathUtils.clamp(state.camera.position.distanceTo(tagAnchor) / 42, 1.6, 10);
+      const dist = state.camera.position.distanceTo(tagAnchor);
+      const grow = flying
+        ? THREE.MathUtils.clamp(dist / 36, 1.6, 22)
+        : THREE.MathUtils.clamp(1 + Math.max(0, dist - 180) / 90, 1, 8);
       tag.scale.set(14 * grow, 3.5 * grow, 1);
-      tag.position.y = 7 + 1.75 * grow;
+      tag.position.y = 12 + (grow - 1) * 2.2;
     }
   });
 
@@ -248,12 +246,14 @@ function PeerHull({
       repaintStern(mat.sternMat, peer.name.toUpperCase(), peer.hull);
     }
     node.visible = !peer.dormant || Boolean(peer.humanId);
-    const water = waveHeight(peer.x, peer.z, state.clock.elapsedTime);
+    const time = state.clock.elapsedTime;
+    const floated = surfacePose(peer.x, peer.z, peer.yaw, time);
     const age = peer.hp <= 0 ? peer.sunkAge : 0;
     const sink = age > 2.6 ? Math.min(32, (age - 2.6) * 7) : 0;
-    const roll = age > 0 ? Math.min(1.15, age * 0.2) : 0;
-    node.position.set(peer.x, water + 1.55 - sink, peer.z);
-    node.rotation.set(roll, peer.yaw, roll * 0.4);
+    const list = age > 0 ? Math.min(1.15, age * 0.2) : 0;
+    node.rotation.order = "YXZ";
+    node.position.set(peer.x, floated.y + 1.55 - sink, peer.z);
+    node.rotation.set(floated.pitch, peer.yaw, floated.roll + list * 0.4);
   });
 
   return (

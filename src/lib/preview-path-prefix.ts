@@ -36,6 +36,8 @@ export function prefixRewrite(prefix: string): LocationRewrite {
 
 export function previewPathRewrite(): LocationRewrite | undefined {
   if (typeof window === "undefined") return undefined;
-  const prefix = previewPathPrefix(window.location.hostname, window.location.pathname);
+  const prefix =
+    previewPathPrefix(window.location.hostname, window.location.pathname) ??
+    PORT_ID_PREFIX.exec(window.location.pathname)?.[0];
   return prefix ? prefixRewrite(prefix) : undefined;
 }

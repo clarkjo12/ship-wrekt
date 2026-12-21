@@ -8,6 +8,7 @@ let launchQueued = false;
 let resetQueued = false;
 export let debugOpen = false;
 export let statsOpen = false;
+export let lightsOpen = false;
 
 export const touch = {
   port: false,
@@ -78,6 +79,12 @@ export function bindInput() {
       event.preventDefault();
       return;
     }
+    if (event.code === "Digit7" && !event.repeat && !field) {
+      lightsOpen = !lightsOpen;
+      window.dispatchEvent(new Event("keel-lights"));
+      event.preventDefault();
+      return;
+    }
     if (event.code === "Digit5" && !event.repeat && !field) {
       debugOpen = !debugOpen;
       window.dispatchEvent(new Event("keel-debug"));
@@ -101,8 +108,13 @@ export function bindInput() {
     realKeys.clear();
   };
   const grab = (event: Event) => {
+    if (!ship.started) return;
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+    for (const node of path) {
+      if (node instanceof HTMLElement && node.closest("button, a, input, textarea, .scrim, .panel")) return;
+    }
     const target = event.target;
-    if (target instanceof HTMLElement && target.closest("button, a, input, textarea")) return;
+    if (target instanceof HTMLElement && target.closest("button, a, input, textarea, .scrim, .panel")) return;
     focusHelm();
   };
   window.addEventListener("keydown", down, true);

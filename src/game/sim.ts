@@ -28,6 +28,8 @@ export const ship = {
   vz: 0,
   hp: 540,
   maxHp: 540,
+  /** Health from rafts, kept on top of the server number. */
+  pack: 0,
   mineWait: 0,
   torpedoWait: 0,
   aaWait: 0,
@@ -38,6 +40,8 @@ export const ship = {
   boost: 1,
   boosting: false,
   boostWait: 0,
+  /** Held through empty: wait until 20% is back before the next burst. */
+  boostArm: false,
   launchWait: 0,
   shoveX: 0,
   shoveZ: 0,
@@ -93,7 +97,11 @@ function readSigns(): SignBook {
 
 function writeSigns(book: SignBook) {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(SIGN_KEY, JSON.stringify(book));
+  try {
+    localStorage.setItem(SIGN_KEY, JSON.stringify(book));
+  } catch {
+    /* private mode or a full disk must not block deploy */
+  }
 }
 
 let signBook = readSigns();
@@ -126,9 +134,16 @@ export function savePlayerName(name: string) {
   writeSigns(signBook);
 }
 
-const rolled = claimSign("you");
-ship.name = rolled.name;
-ship.hull = rolled.hull;
+ship.name = "Alpha-100";
+ship.hull = "100";
+
+/** Call from the browser after the first paint so the saved name does not break hydration. */
+export function adoptPlayerSign() {
+  const rolled = claimSign("you");
+  ship.name = rolled.name;
+  ship.hull = rolled.hull;
+  return rolled;
+}
 
 /** Seconds to empty the tank while L is held. */
 export const BOOST_BURN = 5;
@@ -138,7 +153,7 @@ export const BOOST_COOLDOWN = 0.75;
 export const BOOST_REFILL = 8;
 
 /** Playable sea is a disc. Past this, the water stops and the falls begin. */
-export const WORLD_R = 1114;
+export const WORLD_R = 947;
 export const LAUNCH_COOLDOWN = 5;
 
 /** Deck anti-air only tracks jets inside this radius. */
@@ -174,10 +189,10 @@ export function resetRun() {
   run.kills = 0;
 }
 
-export function hurtPlayer(amount: number, by = "You") {
-  if (wreck.sinking || ship.hp <= 0) return;
+export function hurtPlayer(amount: number, by = "You", blow = "") {
+  if (wreck.sinking || ship.hp <= 0) return false;
   const hit = Math.min(ship.hp, Math.max(0, amount));
-  if (hit <= 0) return;
+  if (hit <= 0) return false;
   ship.hp -= hit;
   run.taken += hit;
   addCredit(youBlame, by, hit);
@@ -192,20 +207,24 @@ export function hurtPlayer(amount: number, by = "You") {
     wreck.second = ranked.second;
     wreck.lived = run.aliveTime;
     youBlame.length = 0;
-    notePlaneDown(ranked.killer, ship.name, `${ranked.killer} sunk ${ship.name}`);
+    const line = blow ? `${blow}, and they sunk!` : `${ranked.killer} sunk ${ship.name}`;
+    notePlaneDown(ranked.killer, ship.name, line);
     dropRaft(ship.x, ship.z);
     clearOwnedMines(ship.name);
+    return true;
   }
+  return false;
 }
 
 export function hurtPeer(
   peer: { id: string; name: string; hp: number; sunkAge: number; x: number; z: number; humanId?: string },
   amount: number,
   by = ship.name,
+  blow = "",
 ) {
-  if (peer.hp <= 0) return;
+  if (peer.hp <= 0) return false;
   const hit = Math.min(peer.hp, Math.max(0, amount));
-  if (hit <= 0) return;
+  if (hit <= 0) return false;
   peer.hp -= hit;
   if (by === ship.name) run.dealt += hit;
   const book = peerBook(peer.id);
@@ -213,10 +232,12 @@ export function hurtPeer(
   if (peer.humanId) lobby.report(peer.humanId, hit, by);
   if (peer.hp <= 0) {
     peer.sunkAge = 0;
-    postKill(peer.name, book);
+    postKill(peer.name, book, blow);
     dropRaft(peer.x, peer.z);
     clearOwnedMines(peer.name);
+    return true;
   }
+  return false;
 }
 
 type Credit = { name: string; amount: number };
@@ -290,9 +311,10 @@ function rankCredit(book: Credit[]) {
   };
 }
 
-function postKill(victim: string, book: Credit[]) {
+function postKill(victim: string, book: Credit[], blow = "") {
   const ranked = rankCredit(book);
-  notePlaneDown(ranked.killer, victim, `${ranked.killer} sunk ${victim}`);
+  const line = blow ? `${blow}, and they sunk!` : `${ranked.killer} sunk ${victim}`;
+  notePlaneDown(ranked.killer, victim, line);
   const you = book.find((item) => item.name === ship.name);
   if ((you?.amount ?? 0) <= 0) {
     book.length = 0;
@@ -355,23 +377,42 @@ export const rafts: Raft[] = [
   { live: false, x: 0, z: 0, wait: 0, drop: true },
 ];
 
-export function separatedPoint(avoid: Array<{ x: number; z: number }>, minGap = 560) {
-  let best = { x: 420, z: 0 };
-  let bestGap = -1;
-  for (let attempt = 0; attempt < 40; attempt++) {
+const SPAWN_SAFE = WORLD_R - 280;
+const SPAWN_RIM = SPAWN_SAFE - 30;
+
+function faceIn(x: number, z: number) {
+  return Math.atan2(x, z);
+}
+
+function nearestGap(x: number, z: number, avoid: Array<{ x: number; z: number }>) {
+  let gap = SPAWN_RIM * 2;
+  for (const other of avoid) gap = Math.min(gap, Math.hypot(other.x - x, other.z - z));
+  return gap;
+}
+
+export function separatedPoint(avoid: Array<{ x: number; z: number }>) {
+  const ships = avoid.filter((ship) => Number.isFinite(ship.x) && Number.isFinite(ship.z));
+  if (ships.length === 0) {
     const ang = Math.random() * Math.PI * 2;
-    const radius = 240 + Math.random() * 560;
-    const x = Math.cos(ang) * radius;
-    const z = Math.sin(ang) * radius;
-    let gap = 9999;
-    for (const other of avoid) gap = Math.min(gap, Math.hypot(other.x - x, other.z - z));
+    return { x: Math.cos(ang) * SPAWN_RIM, z: Math.sin(ang) * SPAWN_RIM };
+  }
+  let best = { x: SPAWN_RIM, z: 0 };
+  let bestGap = -1;
+  for (let i = 0; i < 180; i++) {
+    const ang = (i / 180) * Math.PI * 2;
+    const x = Math.cos(ang) * SPAWN_RIM;
+    const z = Math.sin(ang) * SPAWN_RIM;
+    const gap = nearestGap(x, z, ships);
     if (gap > bestGap) {
-      best = { x, z };
       bestGap = gap;
+      best = { x, z };
     }
-    if (gap >= minGap) break;
   }
   return best;
+}
+
+export function spawnYaw(x: number, z: number) {
+  return faceIn(x, z);
 }
 
 export function dropRaft(x: number, z: number) {
@@ -382,11 +423,46 @@ export function dropRaft(x: number, z: number) {
   slot.z = z;
 }
 
+export type Chute = {
+  live: boolean;
+  falling: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  age: number;
+};
+
+export const chutes: Chute[] = Array.from({ length: 6 }, () => ({
+  live: false,
+  falling: false,
+  x: 0,
+  y: 0,
+  z: 0,
+  vx: 0,
+  vz: 0,
+  age: 0,
+}));
+
+export function ejectPilot(x: number, y: number, z: number) {
+  let slot = chutes.find((chute) => !chute.live);
+  if (!slot) slot = chutes.reduce((older, chute) => (chute.age > older.age ? chute : older));
+  slot.live = true;
+  slot.falling = true;
+  slot.age = 0;
+  slot.x = x;
+  slot.y = y;
+  slot.z = z;
+  slot.vx = (Math.random() - 0.5) * 6;
+  slot.vz = (Math.random() - 0.5) * 6;
+}
+
 export const FLIGHT_LIMIT = 30;
 export const JET_HP = 16;
 /** Same airframe for the player and every other jet. */
-export const JET_SPEED = 49.22;
-export const JET_BOOST = 1.766;
+export const JET_SPEED = 64.5;
+export const JET_BOOST = 2.23;
 export const JET_YAW = 1.25;
 export const JET_YAW_SLEW = 6.5;
 export const JET_PITCH_RATE = 1.25;
@@ -425,7 +501,7 @@ const TUNE_DEFAULTS = {
   tap: JET_TAP,
   hold: JET_HOLD,
   holdIn: JET_HOLD_IN,
-  roll: 0.85,
+  roll: 0.94,
   jetZoom: 16,
   pitchMin: -1.05,
   pitchMax: 1.05,
@@ -439,7 +515,7 @@ const TUNE_DEFAULTS = {
   gunSpeed: 150,
   bullet: 0.3,
   bombDamage: 184,
-  bombWait: 1,
+  bombWait: 2.5,
   bombRadius: 22,
 };
 
@@ -455,6 +531,7 @@ function loadTune() {
     const saved = JSON.parse(raw) as Partial<typeof TUNE_DEFAULTS>;
     const next: Partial<typeof TUNE_DEFAULTS> = {};
     for (const key of Object.keys(TUNE_DEFAULTS) as Array<keyof typeof TUNE_DEFAULTS>) {
+      if (key === "speed" || key === "boost" || key === "bombWait" || key === "roll") continue;
       const value = saved[key];
       if (typeof value === "number" && Number.isFinite(value)) next[key] = value;
     }
@@ -464,7 +541,7 @@ function loadTune() {
   }
 }
 
-export const tune = { ...TUNE_DEFAULTS, ...loadTune() };
+export const tune = { ...TUNE_DEFAULTS, ...loadTune(), speed: JET_SPEED, boost: JET_BOOST, bombWait: 2.5, roll: 0.94 };
 
 const FEEL_KEY = "keelwake-feel";
 if (typeof localStorage !== "undefined" && localStorage.getItem(FEEL_KEY) !== "aim") {

@@ -5,8 +5,10 @@ import * as THREE from "three";
 import { lobby } from "@/game/lobby";
 import { watchedPeer } from "@/game/peers";
 import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune } from "@/game/sim";
+import { skyAngle } from "@/game/sky";
 import { waveHeight } from "@/game/waves";
-import { Phantom } from "@/components/helm/phantom";
+import { Lamp, Phantom, fadeNight, nightAmount } from "@/components/helm/phantom";
+import { glow } from "@/game/glow";
 
 const eye = new THREE.Vector3();
 const aim = new THREE.Vector3();
@@ -14,7 +16,8 @@ const quat = new THREE.Quaternion();
 const flightLook = new THREE.Vector3();
 const flightUp = new THREE.Vector3();
 const smoothLook = new THREE.Vector3();
-const worldUp = new THREE.Vector3(0, 1, 0);
+const bombRed = new THREE.Color("#ff2a2a");
+const bombHot = new THREE.Color("#fff5f5");
 
 const BUOYS: ReadonlyArray<readonly [number, number, number]> = [
   [11, 0.2, -34],
@@ -215,7 +218,7 @@ function Sky() {
     const sky = mesh.current;
     if (!sky) return;
     sky.position.copy(camera.position);
-    const ang = (clock.elapsedTime % 240) / 240 * Math.PI * 2;
+    const ang = skyAngle(clock.elapsedTime);
     const elev = Math.sin(ang);
     const across = Math.cos(ang);
     material.uniforms.uTime.value = clock.elapsedTime;
@@ -234,7 +237,7 @@ function Sun() {
   useFrame(({ clock }) => {
     const sun = light.current;
     if (!sun) return;
-    const ang = ((clock.elapsedTime % 240) / 240) * Math.PI * 2;
+    const ang = skyAngle(clock.elapsedTime);
     const elev = Math.sin(ang);
     const across = Math.cos(ang);
     const day = elev > 0.05;
@@ -274,7 +277,7 @@ function Clouds() {
     const node = group.current;
     if (!node) return;
     node.position.set(camera.position.x, 0, camera.position.z);
-    const elev = Math.sin((clock.elapsedTime % 240) / 240 * Math.PI * 2);
+    const elev = Math.sin(skyAngle(clock.elapsedTime));
     const night = 1 - THREE.MathUtils.smoothstep(elev, -0.2, 0.16);
     node.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -324,8 +327,12 @@ function Clouds() {
 export function ChaseRig() {
   const { camera } = useThree();
   const armed = useRef(false);
+  const boostCam = useRef(0);
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
+    const want = ship.boosting ? 1 : 0;
+    boostCam.current += (want - boostCam.current) * Math.min(1, dt * 2.4);
+    const pull = boostCam.current;
     const watching = lobby.seat === "queue" ? watchedPeer() : null;
     let fov = 42;
     let flying = false;
@@ -343,7 +350,7 @@ export function ChaseRig() {
       fov = ship.bridge ? 52 : 40;
       if (shot.active) {
       flying = true;
-      const back = tune.jetZoom;
+      const back = tune.jetZoom * (1 + pull * 0.18);
       const sp = Math.sin(shot.pitch);
       const cp = Math.cos(shot.pitch);
       const ux = Math.sin(shot.yaw) * sp;
@@ -360,7 +367,7 @@ export function ChaseRig() {
         shot.z + shot.nz * back * 1.5,
       );
       flightUp.set(ux, uy, uz);
-      fov = 54;
+      fov = 54 + pull * 3;
     } else if (ship.bridge) {
       eye.set(2.05, 2.55, 2.4).applyQuaternion(quat);
       eye.x += ship.x;
@@ -373,14 +380,14 @@ export function ChaseRig() {
     } else {
       const surface = wreck.sinking && wreck.age >= 2.6 ? 1.6 : ship.y;
       const speed = Math.min(1, Math.abs(ship.speed) / 18);
-      const follow = 61 + speed * 11;
+      const follow = 61 + speed * 11 + pull * 12;
       eye.set(
         ship.x - ship.fx * follow + ship.rx * 4.5,
-        surface + 22 + speed * 3.2,
+        surface + 22 + speed * 3.2 + pull * 3.4,
         ship.z - ship.fz * follow + ship.rz * 4.5,
       );
       aim.set(ship.x + ship.fx * (8 + speed * 5), surface + 1.2, ship.z + ship.fz * (8 + speed * 5));
-      fov += speed * 3.5;
+      fov += speed * 3.5 + pull * 2.2;
     }
     }
     const gap = camera.position.distanceTo(eye);
@@ -405,6 +412,53 @@ export function ChaseRig() {
   return null;
 }
 
+function BoostFlame() {
+  const nozzles = useRef<Array<THREE.Group | null>>([]);
+  useFrame(() => {
+    const flame = Math.max(0, glow.flame);
+    const show = shot.active && ship.boosting && flame > 0.02;
+    const t = performance.now() * 0.001;
+    const flicker = 0.82 + Math.sin(t * 46) * 0.1 + Math.sin(t * 91) * 0.06;
+    const s = flicker * (0.35 + flame * 0.65);
+    for (const node of nozzles.current) {
+      if (!node) continue;
+      node.visible = show;
+      if (!show) continue;
+      node.scale.set(0.72 + s * 0.38, 0.72 + s * 0.38, 0.55 + s * 0.85);
+      node.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const material = obj.material;
+        if (!(material instanceof THREE.MeshBasicMaterial)) return;
+        if (typeof obj.userData.baseOpacity !== "number") obj.userData.baseOpacity = material.opacity;
+        material.opacity = Math.min(1, (obj.userData.baseOpacity as number) * flame);
+      });
+    }
+  });
+  return (
+    <>
+      {([-0.055, 0.055] as const).map((x, index) => (
+        <group key={x} position={[x, 0.22, 1.12]}>
+          <group
+            ref={(node) => {
+              nozzles.current[index] = node;
+            }}
+            visible={false}
+          >
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0.28]}>
+              <coneGeometry args={[0.055, 0.5, 10]} />
+              <meshBasicMaterial color="#ff8a1e" transparent opacity={0.82} depthWrite={false} toneMapped={false} />
+            </mesh>
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0, 0.16]}>
+              <coneGeometry args={[0.026, 0.28, 8]} />
+              <meshBasicMaterial color="#fff1c2" transparent opacity={0.95} depthWrite={false} toneMapped={false} />
+            </mesh>
+          </group>
+        </group>
+      ))}
+    </>
+  );
+}
+
 export function Flyer() {
   const ref = useRef<THREE.Group>(null);
   useFrame(() => {
@@ -425,6 +479,7 @@ export function Flyer() {
   return (
     <group ref={ref} visible={false}>
       <Phantom />
+      <BoostFlame />
     </group>
   );
 }
@@ -529,8 +584,8 @@ function TorpedoMarks() {
 }
 
 function Ordnance() {
-  const roundRefs = useRef<Array<THREE.Mesh | null>>([]);
-  const bombRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const roundRefs = useRef<Array<THREE.Group | null>>([]);
+  const bombRefs = useRef<Array<THREE.Group | null>>([]);
   const torpedoRefs = useRef<Array<THREE.Mesh | null>>([]);
   const ringRefs = useRef<Array<THREE.Mesh | null>>([]);
   const rings = useMemo(
@@ -552,22 +607,54 @@ function Ordnance() {
       for (const material of rings) material.dispose();
     };
   }, [rings]);
-  useFrame(() => {
+  useFrame(({ camera, clock }) => {
+    const time = clock.elapsedTime;
     rounds.forEach((round, index) => {
-      const mesh = roundRefs.current[index];
-      if (!mesh) return;
-      mesh.visible = round.live;
+      const node = roundRefs.current[index];
+      if (!node) return;
+      node.visible = round.live;
       if (!round.live) return;
-      mesh.position.set(round.x, round.y, round.z);
-      mesh.scale.setScalar(round.chip > 0 ? 1 : tune.bullet);
-      mesh.lookAt(round.x + round.vx, round.y + round.vy, round.z + round.vz);
+      node.position.set(round.x, round.y, round.z);
+      node.lookAt(round.x + round.vx, round.y + round.vy, round.z + round.vz);
+      const body = node.children[0];
+      const aa = round.chip > 0;
+      if (body) {
+        if (aa) body.scale.set(1, 1, 0.45);
+        else body.scale.setScalar(tune.bullet);
+      }
+      const tracer = node.children[1];
+      if (tracer) {
+        const dist = camera.position.distanceTo(node.position);
+        const reach = THREE.MathUtils.clamp(dist / 140, 1, 6.5);
+        tracer.scale.set(reach, reach, reach * (aa ? 0.85 : 2.2));
+      }
+      const night = nightAmount(time);
+      fadeNight(node, time, 1.35, 0, 0.5 + night * 0.5);
     });
     bombs.forEach((bomb, index) => {
-      const mesh = bombRefs.current[index];
-      if (!mesh) return;
-      mesh.visible = bomb.live;
+      const node = bombRefs.current[index];
+      if (!node) return;
+      node.visible = bomb.live;
       if (!bomb.live) return;
-      mesh.position.set(bomb.x, bomb.y, bomb.z);
+      node.position.set(bomb.x, bomb.y, bomb.z);
+      const speed = Math.hypot(bomb.vx, bomb.vy, bomb.vz);
+      if (speed > 0.4) node.lookAt(bomb.x + bomb.vx, bomb.y + bomb.vy, bomb.z + bomb.vz);
+      const nose = node.getObjectByName("bomb-nose");
+      if (nose) {
+        const night = nightAmount(time);
+        const gain = Math.max(0, glow.bomb);
+        nose.visible = gain > 0.02;
+        const punch = gain * (0.7 + night * 0.45);
+        nose.scale.setScalar(0.9 + Math.min(0.45, punch * 0.2));
+        nose.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) && !(obj instanceof THREE.Sprite)) return;
+          const material = obj.material;
+          if (!(material instanceof THREE.SpriteMaterial) && !(material instanceof THREE.MeshBasicMaterial)) return;
+          material.color.copy(bombRed);
+          if (punch > 1) material.color.lerp(bombHot, Math.min(0.45, (punch - 1) / 2));
+          if (material instanceof THREE.SpriteMaterial) material.opacity = Math.min(0.95, 0.55 + punch * 0.25);
+        });
+      }
     });
     torpedoes.forEach((fish, index) => {
       const mesh = torpedoRefs.current[index];
@@ -592,28 +679,44 @@ function Ordnance() {
   return (
     <>
       {rounds.map((_, index) => (
-        <mesh
+        <group
           key={`round-${index}`}
           ref={(node) => {
             roundRefs.current[index] = node;
           }}
           visible={false}
         >
-          <boxGeometry args={[0.4, 0.4, 3.6]} />
-          <meshBasicMaterial color="#1c2428" toneMapped={false} />
-        </mesh>
+          <mesh>
+            <boxGeometry args={[0.4, 0.4, 3.6]} />
+            <meshBasicMaterial color="#1c2428" toneMapped={false} />
+          </mesh>
+          <group>
+            <Lamp position={[0, 0, 1.1]} color="#ffb14a" size={0.055} />
+          </group>
+        </group>
       ))}
       {bombs.map((_, index) => (
-        <mesh
+        <group
           key={`bomb-${index}`}
           ref={(node) => {
             bombRefs.current[index] = node;
           }}
           visible={false}
         >
-          <sphereGeometry args={[0.55, 12, 10]} />
-          <meshBasicMaterial color="#1c2428" toneMapped={false} />
-        </mesh>
+          <mesh>
+            <sphereGeometry args={[0.55, 12, 10]} />
+            <meshBasicMaterial color="#1c2428" toneMapped={false} />
+          </mesh>
+          <group name="bomb-nose" position={[0, 0, 0.78]}>
+            <mesh>
+              <sphereGeometry args={[0.16, 10, 8]} />
+              <meshBasicMaterial color="#ff2a2a" toneMapped={false} />
+            </mesh>
+            <sprite scale={[0.62, 0.62, 1]}>
+              <spriteMaterial color="#ff2a2a" transparent opacity={0.92} depthWrite={false} depthTest={false} toneMapped={false} />
+            </sprite>
+          </group>
+        </group>
       ))}
       {torpedoes.map((_, index) => (
         <mesh

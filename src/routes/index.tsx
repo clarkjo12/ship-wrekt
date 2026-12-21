@@ -8,7 +8,7 @@ const HelmScene = lazy(() => import("@/components/helm/HelmScene"));
 
 export const Route = createFileRoute("/")({ component: Home });
 
-function Home() {
+export function Home() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     setReady(true);

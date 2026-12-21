@@ -813,6 +813,11 @@ button.torpedo-timer {
   width: min(340px, calc(100% - 32px));
 }
 
+.lights-card {
+  top: auto;
+  bottom: 16px;
+}
+
 .stat-row {
   display: flex;
   justify-content: space-between;

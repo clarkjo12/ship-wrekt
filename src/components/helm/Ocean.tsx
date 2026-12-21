@@ -1,16 +1,17 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { WORLD_R, ship, shot } from "@/game/sim";
+import { WORLD_R, run, ship, shot } from "@/game/sim";
+import { peers } from "@/game/peers";
 import { waveHeight } from "@/game/waves";
 
 const waveFn = /* glsl */ `
   float waveHeight(vec2 p, float t) {
-    float h = sin(p.x * 0.014 + t * 0.20) * 0.36;
-    h += sin(p.y * 0.017 - t * 0.16 + 0.6) * 0.24;
-    h += sin(p.x * 0.036 + t * 0.48) * 0.58;
-    h += sin(p.y * 0.052 + t * 0.39 + 1.4) * 0.34;
-    h += sin((p.x + p.y) * 0.078 + t * 0.68) * 0.18;
+    float h = sin(p.x * 0.014 + t * 0.20) * 0.50;
+    h += sin(p.y * 0.017 - t * 0.16 + 0.6) * 0.34;
+    h += sin(p.x * 0.036 + t * 0.48) * 0.78;
+    h += sin(p.y * 0.052 + t * 0.39 + 1.4) * 0.46;
+    h += sin((p.x + p.y) * 0.078 + t * 0.68) * 0.24;
     h += sin(p.x * 0.19 - p.y * 0.16 + t * 1.28) * 0.075;
     h += sin(p.x * 0.43 + p.y * 0.36 - t * 1.72) * 0.034;
     h += sin(p.x * 0.82 - p.y * 0.70 + t * 2.08) * 0.018;
@@ -18,11 +19,11 @@ const waveFn = /* glsl */ `
     return h;
   }
   vec2 waveGrad(vec2 p, float t) {
-    vec2 g = vec2(cos(p.x * 0.014 + t * 0.20) * 0.00504, 0.0);
-    g.y += cos(p.y * 0.017 - t * 0.16 + 0.6) * 0.00408;
-    g.x += cos(p.x * 0.036 + t * 0.48) * 0.02088;
-    g.y += cos(p.y * 0.052 + t * 0.39 + 1.4) * 0.01768;
-    float w = cos((p.x + p.y) * 0.078 + t * 0.68) * 0.01404;
+    vec2 g = vec2(cos(p.x * 0.014 + t * 0.20) * 0.00700, 0.0);
+    g.y += cos(p.y * 0.017 - t * 0.16 + 0.6) * 0.00578;
+    g.x += cos(p.x * 0.036 + t * 0.48) * 0.02808;
+    g.y += cos(p.y * 0.052 + t * 0.39 + 1.4) * 0.02392;
+    float w = cos((p.x + p.y) * 0.078 + t * 0.68) * 0.01872;
     g.x += w;
     g.y += w;
     float rip = cos(p.x * 0.19 - p.y * 0.16 + t * 1.28) * 0.01425;
@@ -147,56 +148,101 @@ const FALL_BOTTOM = -2.4;
 const FALL_H = OUTER_Y - FALL_BOTTOM;
 
 function Falls() {
-  const sheets = useMemo(() => {
-    return [1.8, 1.25, 2.2].map(
-      (speed, index) =>
-        new THREE.ShaderMaterial({
-          uniforms: { uTime: { value: 0 }, uSpeed: { value: speed }, uPhase: { value: index * 1.7 } },
-          transparent: true,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          fog: false,
-          toneMapped: false,
-          vertexShader: /* glsl */ `
-            varying vec2 vUv;
-            varying vec3 vWorld;
-            void main() {
-              vUv = uv;
-              vec4 world = modelMatrix * vec4(position, 1.0);
-              vWorld = world.xyz;
-              gl_Position = projectionMatrix * viewMatrix * world;
-            }
-          `,
-          fragmentShader: /* glsl */ `
-            uniform float uTime;
-            uniform float uSpeed;
-            uniform float uPhase;
-            varying vec2 vUv;
-            varying vec3 vWorld;
-            float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
-            void main() {
-              float along = atan(vWorld.z, vWorld.x) * length(vWorld.xz);
-              float y = clamp(vUv.y, 0.0, 1.0);
-              float px = max(fwidth(along), 0.15);
-              float freq = 0.42;
-              float cell = floor(along * freq + uPhase);
-              float n = hash(cell);
-              float local = abs(fract(along * freq + uPhase) - 0.5);
-              float width = mix(0.08, 0.22, hash(cell + 2.0));
-              float line = smoothstep(width + px * freq, width * 0.35, local) * step(0.28, n);
-              float drift = fract(y * 0.35 - uTime * uSpeed * 0.08 + n);
-              line *= smoothstep(0.0, 0.08, drift) * (1.0 - smoothstep(0.72, 1.0, drift));
-              float stream = mix(line, 0.22, smoothstep(0.55, 1.8, px * freq));
-              float foot = 1.0 - smoothstep(0.02, 0.2, y);
-              vec3 color = mix(vec3(0.18, 0.46, 0.66), vec3(0.58, 0.82, 0.92), smoothstep(0.0, 0.85, y));
-              color = mix(color, vec3(0.78, 0.9, 0.96), stream * 0.55);
-              float alpha = (0.34 + stream * 0.28) * (1.0 - foot * 0.55);
-              gl_FragColor = vec4(color, clamp(alpha, 0.0, 0.72));
-            }
-          `,
-        }),
-    );
-  }, []);
+  const curtain = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 }, uSpeed: { value: 1.6 } },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+        toneMapped: false,
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          varying vec3 vWorld;
+          void main() {
+            vUv = uv;
+            vec4 world = modelMatrix * vec4(position, 1.0);
+            vWorld = world.xyz;
+            gl_Position = projectionMatrix * viewMatrix * world;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform float uSpeed;
+          varying vec2 vUv;
+          varying vec3 vWorld;
+          void main() {
+            vec2 xz = vWorld.xz;
+            float rad = max(length(xz), 1.0);
+            float ang = atan(xz.y, xz.x);
+            float px = length(fwidth(xz)) / rad;
+            float y = clamp(vUv.y, 0.0, 1.0);
+            float wanted = clamp(0.28 / max(px, 0.0008), 10.0, 48.0);
+            float lo = exp2(floor(log2(wanted)));
+            float hi = lo * 2.0;
+            float blend = clamp((wanted - lo) / lo, 0.0, 1.0);
+            float column = mix(sin(ang * lo), sin(ang * hi), blend) * 0.5 + 0.5;
+            float vein = smoothstep(0.78, 0.98, column);
+            float ribs = mix(0.86, 1.0, column);
+            float gleam = 0.95 + 0.05 * sin(y * 2.2 - uTime * uSpeed * 0.7 + ang * lo);
+            vec3 deep = vec3(0.08, 0.30, 0.52);
+            vec3 mid = vec3(0.24, 0.56, 0.78);
+            vec3 lip = vec3(0.80, 0.91, 0.96);
+            vec3 color = mix(deep, mid, smoothstep(0.02, 0.5, y));
+            color = mix(color, lip, smoothstep(0.58, 1.0, y));
+            color *= ribs * gleam;
+            color = mix(color, vec3(0.9, 0.96, 0.99), vein * 0.2);
+            color = mix(color, vec3(0.9, 0.96, 0.99), smoothstep(0.9, 1.0, y) * 0.45);
+            color = mix(vec3(0.84, 0.93, 0.97), color, smoothstep(0.0, 0.12, y));
+            vec3 outward = normalize(vec3(vWorld.x, 0.0, vWorld.z));
+            float back = smoothstep(-0.05, 0.35, dot(normalize(cameraPosition - vWorld), outward));
+            gl_FragColor = vec4(color, mix(1.0, 0.12, back));
+          }
+        `,
+      }),
+    [],
+  );
+  const veil = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 } },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        fog: false,
+        toneMapped: false,
+        vertexShader: /* glsl */ `
+          varying vec3 vWorld;
+          void main() {
+            vec4 world = modelMatrix * vec4(position, 1.0);
+            vWorld = world.xyz;
+            gl_Position = projectionMatrix * viewMatrix * world;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          varying vec3 vWorld;
+          void main() {
+            vec2 xz = vWorld.xz;
+            float rad = max(length(xz), 1.0);
+            float ang = atan(xz.y, xz.x);
+            float px = length(fwidth(xz)) / rad;
+            float wanted = clamp(0.22 / max(px, 0.0008), 16.0, 64.0);
+            float lo = exp2(floor(log2(wanted)));
+            float along = ang * lo / 6.2831853;
+            float dist = abs(fract(along) - 0.5);
+            float line = smoothstep(0.28, 0.08, dist);
+            float fade = 1.0 - smoothstep(0.012, 0.05, px);
+            float alpha = line * fade * 0.16;
+            vec3 outward = normalize(vec3(vWorld.x, 0.0, vWorld.z));
+            float back = smoothstep(-0.05, 0.35, dot(normalize(cameraPosition - vWorld), outward));
+            gl_FragColor = vec4(vec3(0.92, 0.97, 1.0), alpha * mix(1.0, 0.15, back));
+          }
+        `,
+      }),
+    [],
+  );
   const splash = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -241,7 +287,9 @@ function Falls() {
             clouds = max(clouds, puff(arc + 0.55, y, 18.0, 5.6, 15.0));
             float band = smoothstep(-0.2, 1.1, y) * (1.0 - smoothstep(10.5, 13.5, y));
             vec3 color = mix(vec3(0.78, 0.9, 0.96), vec3(0.97, 0.99, 1.0), clouds);
-            gl_FragColor = vec4(color, clouds * band * 0.82);
+            vec3 outward = normalize(vec3(vWorld.x, 0.0, vWorld.z));
+            float back = smoothstep(-0.05, 0.35, dot(normalize(cameraPosition - vWorld), outward));
+            gl_FragColor = vec4(color, clouds * band * 0.82 * mix(1.0, 0.12, back));
           }
         `,
       }),
@@ -249,18 +297,18 @@ function Falls() {
   );
   useFrame(({ clock }) => {
     const time = clock.elapsedTime;
-    for (const sheet of sheets) sheet.uniforms.uTime.value = time;
+    curtain.uniforms.uTime.value = time;
+    veil.uniforms.uTime.value = time;
     splash.uniforms.uTime.value = time;
   });
-  const radii = [0.35, -0.15, 0.7];
-  const feet = [-0.2, -0.55, 0.15];
   return (
     <group>
-      {sheets.map((sheet, index) => (
-        <mesh key={index} material={sheet} position={[0, (OUTER_Y + FALL_BOTTOM) * 0.5, 0]} renderOrder={3}>
-          <cylinderGeometry args={[WORLD_R + radii[index], WORLD_R + feet[index], FALL_H, 80, 1, true]} />
-        </mesh>
-      ))}
+      <mesh material={curtain} position={[0, (OUTER_Y + FALL_BOTTOM) * 0.5, 0]} renderOrder={3}>
+        <cylinderGeometry args={[WORLD_R, WORLD_R - 1.2, FALL_H, 384, 1, true]} />
+      </mesh>
+      <mesh material={veil} position={[0, (OUTER_Y + FALL_BOTTOM) * 0.5, 0]} renderOrder={4}>
+        <cylinderGeometry args={[WORLD_R - 3.2, WORLD_R - 4.2, FALL_H, 256, 1, true]} />
+      </mesh>
       <mesh position={[0, 6.2, 0]} material={splash} renderOrder={3}>
         <cylinderGeometry args={[WORLD_R - 1.2, WORLD_R - 7.5, 12.4, 72, 1, true]} />
       </mesh>
@@ -268,6 +316,244 @@ function Falls() {
         <cylinderGeometry args={[WORLD_R + 7.5, WORLD_R + 1.2, 12.4, 72, 1, true]} />
       </mesh>
     </group>
+  );
+}
+
+const TRAIL = 9;
+
+type BakedCloud = { x: number; y: number; z: number; sx: number; sy: number; sz: number; yaw: number };
+
+function mulberry32(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Two cloud sizes around the fall foot. Each pair shares one overlap, then the ring is closed. */
+function bakeBaseClouds() {
+  const ring = WORLD_R - 8;
+  const circ = Math.PI * 2 * ring;
+  const rand = mulberry32(0x5c10d);
+  const max = 900;
+  const radii: number[] = [];
+  const big: boolean[] = [];
+  const overlaps: number[] = [];
+  for (let i = 0; i < max; i++) {
+    const large = i % 2 === 0;
+    big.push(large);
+    const span = (large ? 9.5 : 15.75) * (0.86 + rand() * 0.28);
+    radii.push(span);
+    overlaps.push(0.12 + rand() * 0.16);
+  }
+  let count = 80;
+  let best = 99;
+  for (let n = 48; n <= max; n++) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const next = (i + 1) % n;
+      sum += (radii[i] + radii[next]) * (1 - overlaps[i]);
+    }
+    const fit = Math.abs(circ / sum - 1);
+    if (fit < best) {
+      best = fit;
+      count = n;
+    }
+  }
+  let sum = 0;
+  const steps: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const next = (i + 1) % count;
+    const step = (radii[i] + radii[next]) * (1 - overlaps[i]);
+    steps.push(step);
+    sum += step;
+  }
+  const scale = circ / sum;
+  const large: BakedCloud[] = [];
+  const small: BakedCloud[] = [];
+  let angle = rand() * Math.PI * 2;
+  for (let i = 0; i < count; i++) {
+    const radius = radii[i];
+    const fat = big[i];
+    const height = fat ? radius * 0.34 : 4.4 + rand() * 0.9;
+    const depth = fat ? radius * (0.7 + rand() * 0.12) : radius * 0.28;
+    const width = radius;
+    const y = height * 0.46 + rand() * 0.3;
+    const x = Math.cos(angle) * ring;
+    const z = Math.sin(angle) * ring;
+    const cloud = {
+      x,
+      y,
+      z,
+      sx: width,
+      sy: height,
+      sz: depth,
+      yaw: Math.atan2(-Math.cos(angle), -Math.sin(angle)),
+    };
+    (fat ? large : small).push(cloud);
+    angle += (steps[i] * scale) / ring;
+  }
+  return { large, small };
+}
+
+const BASE_CLOUDS = bakeBaseClouds();
+
+function CloudBank({ clouds, opacity }: { clouds: BakedCloud[]; opacity: number }) {
+  const mesh = useRef<THREE.InstancedMesh>(null);
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  useLayoutEffect(() => {
+    const node = mesh.current;
+    if (!node) return;
+    clouds.forEach((cloud, index) => {
+      dummy.position.set(cloud.x, cloud.y, cloud.z);
+      dummy.rotation.set(0, cloud.yaw, 0);
+      dummy.scale.set(cloud.sx, cloud.sy, cloud.sz);
+      dummy.updateMatrix();
+      node.setMatrixAt(index, dummy.matrix);
+    });
+    node.instanceMatrix.needsUpdate = true;
+    node.computeBoundingSphere();
+  }, [clouds, dummy]);
+  if (clouds.length === 0) return null;
+  return (
+    <instancedMesh ref={mesh} args={[undefined, undefined, clouds.length]} frustumCulled={false} renderOrder={3}>
+      <sphereGeometry args={[1, 10, 7]} />
+      <meshBasicMaterial
+        color="#d5e6f0"
+        transparent
+        opacity={opacity}
+        depthWrite={false}
+        toneMapped={false}
+        fog={false}
+      />
+    </instancedMesh>
+  );
+}
+
+function BaseClouds() {
+  return (
+    <group>
+      <CloudBank clouds={BASE_CLOUDS.large} opacity={0.2} />
+      <CloudBank clouds={BASE_CLOUDS.small} opacity={0.16} />
+    </group>
+  );
+}
+
+function Wake({
+  pose,
+}: {
+  pose: () => { x: number; z: number; fx: number; fz: number; speed: number; boost: number; live: boolean };
+}) {
+  const history = useRef<Array<{ x: number; z: number }>>([]);
+  const boost = useRef(0);
+  const geometry = useMemo(() => {
+    const positions = new Float32Array(TRAIL * 4 * 3);
+    const colors = new Float32Array(TRAIL * 4 * 4);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 4));
+    const index: number[] = [];
+    for (let strip = 0; strip < 2; strip++) {
+      const base = strip * TRAIL * 2;
+      for (let i = 0; i < TRAIL - 1; i++) {
+        const a = base + i * 2;
+        index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    geo.setIndex(index);
+    return geo;
+  }, []);
+  useFrame((state) => {
+    const sample = pose();
+    const points = history.current;
+    const jump = points.length ? Math.hypot(sample.x - points[0].x, sample.z - points[0].z) : 0;
+    if (!sample.live || jump > 40) points.length = 0;
+    if (sample.live) {
+      if (!points.length || Math.hypot(sample.x - points[0].x, sample.z - points[0].z) > 1.7) {
+        points.unshift({ x: sample.x, z: sample.z });
+        if (points.length > TRAIL) points.pop();
+      } else {
+        points[0].x = sample.x;
+        points[0].z = sample.z;
+      }
+    }
+    boost.current += ((sample.live ? sample.boost : 0) - boost.current) * 0.12;
+    const kick = boost.current;
+    const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const color = geometry.getAttribute("color") as THREE.BufferAttribute;
+    const time = state.clock.elapsedTime;
+    const moving = Math.abs(sample.speed) > 0.8;
+    const rx = -sample.fz;
+    const rz = sample.fx;
+    for (let strip = 0; strip < 2; strip++) {
+      const sign = strip === 0 ? -1 : 1;
+      for (let i = 0; i < TRAIL; i++) {
+        const point = points[Math.min(i, Math.max(0, points.length - 1))] ?? sample;
+        const fade = 1 - i / (TRAIL - 1);
+        const along = i * 1.7;
+        const spread = 1.85 + along * 0.08 + kick * (0.55 + along * 0.1);
+        const flutter = 0.72 + Math.sin(time * 5 + i * 1.6 + strip) * 0.28;
+        const half = (0.14 + kick * 0.48) * flutter * (0.4 + fade * 0.6);
+        const y = waveHeight(point.x, point.z, time) + 0.22;
+        const center = sign * spread;
+        const slot = strip * TRAIL * 2 + i * 2;
+        position.setXYZ(slot, point.x + rx * (center + half), y, point.z + rz * (center + half));
+        position.setXYZ(slot + 1, point.x + rx * (center - half), y, point.z + rz * (center - half));
+        const broken = 0.45 + 0.55 * Math.abs(Math.sin(time * 3.2 + i * 2.1 + strip));
+        const alpha = points.length < 3 ? 0 : (moving ? 0.05 + kick * 0.18 : 0.015) * fade * fade * broken;
+        color.setXYZW(slot, 0.78, 0.9, 0.9, alpha);
+        color.setXYZW(slot + 1, 0.78, 0.9, 0.9, alpha * 0.65);
+      }
+    }
+    position.needsUpdate = true;
+    color.needsUpdate = true;
+  });
+  return (
+    <mesh geometry={geometry} frustumCulled={false} renderOrder={4}>
+      <meshBasicMaterial
+        vertexColors
+        transparent
+        depthWrite={false}
+        toneMapped={false}
+        polygonOffset
+        polygonOffsetFactor={-2}
+      />
+    </mesh>
+  );
+}
+
+function Wakes() {
+  return (
+    <>
+      <Wake
+        pose={() => ({
+          x: ship.x - ship.fx * 14,
+          z: ship.z - ship.fz * 14,
+          fx: ship.fx,
+          fz: ship.fz,
+          speed: ship.speed,
+          boost: ship.boosting ? 1 : 0,
+          live: ship.hp > 0 && !run.over,
+        })}
+      />
+      {peers.map((peer) => (
+        <Wake
+          key={peer.id}
+          pose={() => ({
+            x: peer.x - peer.fx * 14,
+            z: peer.z - peer.fz * 14,
+            fx: peer.fx,
+            fz: peer.fz,
+            speed: peer.speed,
+            boost: 0,
+            live: !peer.dormant && peer.hp > 0,
+          })}
+        />
+      ))}
+    </>
   );
 }
 
@@ -315,15 +601,18 @@ export function Ocean() {
         fog: false,
         vertexShader: /* glsl */ `
           uniform float uTime;
+          uniform float uRadius;
           varying vec3 vWorld;
           varying float vCrest;
           void main() {
             vec4 world = modelMatrix * vec4(position, 1.0);
             vec2 p = world.xz;
+            float radial = length(p);
             float h = sin(dot(p, vec2(0.009, 0.015)) + uTime * 0.28) * 2.2;
             h += sin(dot(p, vec2(-0.021, 0.007)) - uTime * 0.41) * 1.15;
             h += sin(dot(p, vec2(0.004, -0.006)) + uTime * 0.12) * 3.4;
-            world.y += h;
+            float inland = smoothstep(uRadius - 2.0, uRadius + 70.0, radial);
+            world.y += (h - 6.75) * inland - 2.6;
             vCrest = h;
             vWorld = world.xyz;
             gl_Position = projectionMatrix * viewMatrix * world;
@@ -360,6 +649,8 @@ export function Ocean() {
     const time = state.clock.elapsedTime;
     material.uniforms.uTime.value = time;
     outer.uniforms.uTime.value = time;
+    material.uniforms.uRadius.value = WORLD_R;
+    outer.uniforms.uRadius.value = WORLD_R;
     material.uniforms.uCam.value.copy(camera.position);
     material.uniforms.uShip.value.set(ship.x, ship.z);
     material.uniforms.uFwd.value.set(ship.fx, ship.fz);
@@ -387,9 +678,11 @@ export function Ocean() {
         <planeGeometry args={[span, span, 64, 64]} />
       </mesh>
       <mesh rotation-x={-Math.PI / 2} position={[0, OUTER_Y, 0]} material={outer} frustumCulled={false} renderOrder={2}>
-        <ringGeometry args={[WORLD_R + 1.2, WORLD_R * 8, 96, 16]} />
+        <ringGeometry args={[WORLD_R - 4.0, WORLD_R * 8, 96, 16]} />
       </mesh>
       <Falls />
+      <BaseClouds />
+      <Wakes />
     </group>
   );
 }

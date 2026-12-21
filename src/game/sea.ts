@@ -1,7 +1,7 @@
 import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
-import { ship } from "@/game/sim";
+import { notePlaneDown, run, ship, wreck } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -12,6 +12,7 @@ export type SeaShip = {
   yaw: number;
   hp: number;
   speed: number;
+  kills?: number;
 };
 
 export const sea = {
@@ -20,6 +21,7 @@ export const sea = {
   seat: "play" as "play" | "queue",
   ahead: 0,
   ships: [] as SeaShip[],
+  serverHp: 540,
 };
 
 let socket: WebSocket | null = null;
@@ -46,10 +48,17 @@ function showShips(list: SeaShip[]) {
       continue;
     }
     peer.dormant = false;
-    if (peer.humanId !== item.id) peer.hp = item.hp;
+    peer.bot = item.bot;
+    peer.hp = item.hp;
+    if (peer.humanId !== item.id) {
+      peer.sunkAge = 0;
+      peer.x = item.x;
+      peer.z = item.z;
+    }
     peer.humanId = item.id;
     peer.name = item.name;
     peer.maxHp = 540;
+    peer.kills = item.kills ?? peer.kills ?? 0;
   }
 }
 
@@ -138,7 +147,7 @@ export function glideFrame(dt: number) {
         local.speed += (me.speed - local.speed) * pull;
       }
     }
-    ship.hp = me.hp;
+    paintHp(me.hp);
   }
   const fx = -Math.sin(local.yaw);
   const fz = -Math.cos(local.yaw);
@@ -183,7 +192,44 @@ export function glideFrame(dt: number) {
   return local;
 }
 
-function applyWorld(data: { id?: string; seat?: "play" | "queue"; ahead?: number; ships?: SeaShip[] }) {
+function paintHp(reported: number) {
+  if (reported <= 0 || (sea.serverHp <= 0 && reported > 0)) ship.pack = 0;
+  sea.serverHp = reported;
+  ship.hp = Math.max(0, reported);
+}
+
+const seenFeed = new Set<number>();
+
+function rememberFeed(items: Array<{ id: number; killer: string; victim: string }> | undefined) {
+  if (!items) return;
+  for (const item of items) {
+    if (seenFeed.has(item.id)) continue;
+    seenFeed.add(item.id);
+    notePlaneDown(item.killer, item.victim, `${item.killer} sunk ${item.victim}`);
+    if (item.victim === ship.name) wreck.sunkBy = item.killer;
+  }
+  while (seenFeed.size > 40) {
+    const first = seenFeed.values().next().value;
+    if (first === undefined) break;
+    seenFeed.delete(first);
+  }
+}
+
+/** A raft heal is applied on the ship you can see. Fraction is of a full bar. */
+export function grantPack(fraction = 0.33) {
+  const gain = ship.maxHp * fraction;
+  ship.hp = Math.min(ship.maxHp, ship.hp + gain);
+  ship.pack += gain;
+}
+
+function applyWorld(data: {
+  id?: string;
+  seat?: "play" | "queue";
+  ahead?: number;
+  kills?: number;
+  feed?: Array<{ id: number; killer: string; victim: string }>;
+  ships?: SeaShip[];
+}) {
   if (data.id) sea.id = data.id;
   sea.seat = data.seat === "queue" ? "queue" : "play";
   sea.ahead = data.ahead ?? 0;
@@ -200,7 +246,12 @@ function applyWorld(data: { id?: string; seat?: "play" | "queue"; ahead?: number
   }
   showShips(sea.ships);
   const me = sea.ships.find((item) => item.id === sea.id);
-  if (me) ship.hp = me.hp;
+  if (me) {
+    paintHp(me.hp);
+    if (typeof data.kills === "number") run.kills = data.kills;
+    else if (typeof me.kills === "number") run.kills = me.kills;
+  }
+  rememberFeed(data.feed);
 }
 
 export function connectSea(name: string) {

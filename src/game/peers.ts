@@ -1,6 +1,6 @@
 import { lobby } from "@/game/lobby";
 import { playFire, playMine, playTorpedo } from "@/game/audio";
-import { WORLD_R, bombs, claimSign, flightScale, hurtPeer, hurtPlayer, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, rounds, run, separatedPoint, ship, shot, spawnMote, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
+import { WORLD_R, bombs, claimSign, flightScale, hurtPeer, hurtPlayer, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
 import { jetTouchesCarrier } from "@/components/helm/parts";
 import { waveHeight } from "@/game/waves";
 
@@ -25,12 +25,15 @@ export type RemoteCarrier = {
   vz: number;
   hp: number;
   maxHp: number;
+  kills: number;
   sunkAge: number;
   launchIn: number;
   torpedoWait: number;
   mineWait: number;
   /** Set when this hull is driven by another browser. Empty means a bot. */
   humanId: string;
+  /** Server bots still fly a local jet. Real players do not. */
+  bot: boolean;
   /** Hidden until a third human takes this hull. */
   dormant: boolean;
 };
@@ -66,8 +69,8 @@ export const peers: RemoteCarrier[] = [
     name: marrow.name,
     hull: marrow.hull,
     stripe: "#c45a4a",
-    x: 350,
-    z: 148,
+    x: 620,
+    z: 40,
     yaw: 0.6,
     speed: 10,
     rudder: 0,
@@ -82,11 +85,13 @@ export const peers: RemoteCarrier[] = [
     vz: 0,
     hp: 540,
     maxHp: 540,
+    kills: 0,
     sunkAge: 0,
     launchIn: 5,
     torpedoWait: 4,
     mineWait: 2,
     humanId: "",
+    bot: true,
     dormant: false,
   },
   {
@@ -94,8 +99,8 @@ export const peers: RemoteCarrier[] = [
     name: saltline.name,
     hull: saltline.hull,
     stripe: "#3d8f78",
-    x: -342,
-    z: 207,
+    x: -310,
+    z: 540,
     yaw: 2.4,
     speed: 12,
     rudder: 0,
@@ -110,11 +115,13 @@ export const peers: RemoteCarrier[] = [
     vz: 0,
     hp: 540,
     maxHp: 540,
+    kills: 0,
     sunkAge: 0,
     launchIn: 8,
     torpedoWait: 7,
     mineWait: 3.5,
     humanId: "",
+    bot: true,
     dormant: false,
   },
   {
@@ -138,11 +145,13 @@ export const peers: RemoteCarrier[] = [
     vz: 0,
     hp: 0,
     maxHp: 540,
+    kills: 0,
     sunkAge: 0,
     launchIn: 9,
     torpedoWait: 6,
     mineWait: 4,
     humanId: "",
+    bot: true,
     dormant: true,
   },
 ];
@@ -168,8 +177,6 @@ export const sorties: Sortie[] = peers.map((peer) => ({
   bombWait: 0,
   burst: 0,
 }));
-
-const ramAt = new Map<string, number>();
 
 function wrap(angle: number) {
   let value = angle;
@@ -263,6 +270,7 @@ function stepSorties(dt: number, time: number) {
       sortie.live = false;
       continue;
     }
+    if (peer.humanId && !peer.bot) continue;
     peer.launchIn -= dt;
     if (!sortie.live && peer.launchIn <= 0 && Math.hypot(peer.x - ship.x, peer.z - ship.z) < WORLD_R) {
       launchJet(peer, sortie, time);
@@ -271,15 +279,15 @@ function stepSorties(dt: number, time: number) {
     sortie.age += dt;
     if (sortie.age > tune.flight) {
       sortie.live = false;
-      peer.launchIn = LAUNCH_COOLDOWN;
+      peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;
     }
     let tx = ship.x;
-    let ty = Math.max(10, ship.y + 8);
+    let ty = Math.max(18, ship.y + 14);
     let tz = ship.z;
-    if (shot.active) {
+    if (shot.active && Math.hypot(shot.x - sortie.x, shot.z - sortie.z) < 160) {
       tx = shot.x;
-      ty = shot.y;
+      ty = shot.y + 6;
       tz = shot.z;
     }
     const dx = tx - sortie.x;
@@ -290,8 +298,8 @@ function stepSorties(dt: number, time: number) {
     const turn = wrap(wantYaw - sortie.yaw);
     const wantPitch = Math.atan2(dy, horiz);
     const pitchErr = Math.atan2(Math.sin(wantPitch - sortie.pitch), Math.cos(wantPitch - sortie.pitch));
-    const pitchStick = Math.max(-1, Math.min(1, pitchErr / 0.35));
-    const yawStick = Math.max(-1, Math.min(1, turn / 0.45));
+    const pitchStick = Math.max(-0.65, Math.min(0.65, pitchErr / 0.7));
+    const yawStick = Math.max(-0.7, Math.min(0.7, turn / 0.9));
     const pitching = Math.abs(pitchStick) > 0.08 || Math.abs(yawStick) > 0.08;
     if (pitching) sortie.turnHold = Math.min(1, sortie.turnHold + dt / tune.holdIn);
     else sortie.turnHold = Math.max(0, sortie.turnHold - dt / 0.14);
@@ -317,15 +325,22 @@ function stepSorties(dt: number, time: number) {
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 3, 2, -2, 0.9);
       notePlaneDown("Falls", peer.name, `${peer.name} flew into the falls`);
       sortie.live = false;
-      peer.launchIn = LAUNCH_COOLDOWN;
+      peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;
     }
     const struck = sortieStrike(sortie, dt, time, peer.id);
     if (struck && sortie.y < 22) {
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 0, 3, 0, 1);
-      notePlaneDown(struck, peer.name, `${peer.name} crashed into ${struck}`);
+      const line = `${peer.name} crashed into ${struck}`;
+      let sunk = false;
+      if (struck === ship.name) sunk = hurtPlayer(25, peer.name, line);
+      else {
+        const victim = peers.find((item) => item.name === struck && item.hp > 0);
+        if (victim) sunk = hurtPeer(victim, 25, peer.name, line);
+      }
+      if (!sunk) notePlaneDown(struck, peer.name, line);
       sortie.live = false;
-      peer.launchIn = LAUNCH_COOLDOWN;
+      peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;
     }
     const water = waveHeight(sortie.x, sortie.z, time);
@@ -333,7 +348,7 @@ function stepSorties(dt: number, time: number) {
       if (Math.sin(sortie.pitch) < -0.2) {
         spawnMote(splashes, sortie.x, water, sortie.z, 0, 0, 0, 1);
         sortie.live = false;
-        peer.launchIn = LAUNCH_COOLDOWN;
+        peer.launchIn = LAUNCH_COOLDOWN * 1.8;
         continue;
       }
       sortie.y = water + 1.15;
@@ -347,9 +362,9 @@ function stepSorties(dt: number, time: number) {
     sortie.gunWait -= dt;
     const span = Math.hypot(dx, dy, dz) || 1;
     const align = (dx * sortie.nx + dy * sortie.ny + dz * sortie.nz) / span;
-    const onGun = horiz < 120 && align > 0.9;
+    const onGun = horiz < 72 && align > 0.97;
     if (onGun && sortie.gunWait <= 0) {
-      sortie.gunWait = tune.gunInterval;
+      sortie.gunWait = tune.gunInterval * 1.8;
       spawnMote(
         rounds,
         sortie.x + sortie.nx * 3,
@@ -365,8 +380,8 @@ function stepSorties(dt: number, time: number) {
       );
     }
     sortie.bombWait -= dt;
-    if (sortie.bombWait <= 0 && horiz < 30 && sortie.y > ty + 3) {
-      sortie.bombWait = tune.bombWait;
+    if (sortie.bombWait <= 0 && horiz < 18 && sortie.y > ty + 8) {
+      sortie.bombWait = tune.bombWait * 1.6;
       spawnMote(
         bombs,
         sortie.x,
@@ -486,6 +501,23 @@ export function stepPeers(dt: number, time: number) {
       peer.speed = 0;
       const sortie = sorties[index];
       if (sortie) sortie.live = false;
+      if (peer.humanId) {
+        const pose = poses.get(peer.humanId);
+        if (pose && pose.hp > 0 && peer.sunkAge > 2.6) {
+          peer.hp = pose.hp;
+          peer.sunkAge = 0;
+          peer.x = pose.x;
+          peer.z = pose.z;
+          peer.yaw = pose.yaw;
+          peer.speed = pose.speed;
+        } else if (pose && pose.hp <= 0) {
+          peer.x = pose.x;
+          peer.z = pose.z;
+          peer.yaw = pose.yaw;
+        }
+        aimPeer(peer);
+        continue;
+      }
       if (peer.sunkAge > 8.2) {
         const avoid = [{ x: ship.x, z: ship.z }];
         for (const other of peers) {
@@ -494,11 +526,11 @@ export function stepPeers(dt: number, time: number) {
         const spot = separatedPoint(avoid);
         peer.x = spot.x;
         peer.z = spot.z;
-        peer.yaw = Math.random() * Math.PI * 2;
+        peer.yaw = spawnYaw(spot.x, spot.z);
         peer.hp = peer.maxHp;
         peer.sunkAge = 0;
         peer.speed = 8;
-        peer.launchIn = LAUNCH_COOLDOWN;
+        peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       }
       aimPeer(peer);
       continue;
@@ -508,6 +540,7 @@ export function stepPeers(dt: number, time: number) {
       const pose = poses.get(peer.humanId);
       if (pose) {
         peer.name = pose.name || peer.name;
+        peer.hp = pose.hp;
         const gap = Math.hypot(pose.x - peer.x, pose.z - peer.z);
         if (gap > 80) {
           peer.x = pose.x;
@@ -521,7 +554,6 @@ export function stepPeers(dt: number, time: number) {
           peer.yaw = wrap(peer.yaw + wrap(pose.yaw - peer.yaw) * glide);
           peer.speed += (pose.speed - peer.speed) * glide;
         }
-        if (pose.hp < peer.hp) peer.hp = Math.max(0, pose.hp);
         aimPeer(peer);
         if (ship.started && !wreck.sinking && peer.hp > 0) {
           const dx = ship.x - peer.x;
@@ -530,14 +562,14 @@ export function stepPeers(dt: number, time: number) {
           const ahead = (dx * peer.fx + dz * peer.fz) / gap;
           peer.torpedoWait = Math.max(0, peer.torpedoWait - dt);
           peer.mineWait = Math.max(0, peer.mineWait - dt);
-          if (peer.torpedoWait <= 0 && gap > 48 && gap < 680 && ahead > 0.6) {
+          if (peer.torpedoWait <= 0 && gap > 180 && gap < 480 && ahead > 0.97) {
             launchTorpedo(peer.x, peer.z, peer.fx, peer.fz, peer.name);
-            peer.torpedoWait = TORPEDO_RELOAD * 0.7;
+            peer.torpedoWait = TORPEDO_RELOAD;
             playTorpedo();
           }
-          if (peer.mineWait <= 0 && gap < 240 && ahead < 0.4) {
+          if (peer.mineWait <= 0 && gap < 90 && ahead < -0.55) {
             layMine(peer.x - peer.fx * 22, peer.z - peer.fz * 22, peer.name);
-            peer.mineWait = 5;
+            peer.mineWait = 7;
             playMine();
           }
         }
@@ -561,11 +593,11 @@ export function stepPeers(dt: number, time: number) {
     const dist = Math.hypot(peer.x, peer.z);
     const quarry = nearestQuarry(peer);
     let target = peer.wander;
-    let speedWant = 13;
+    let speedWant = 11;
     if (dist > WORLD_R * 0.72) {
       target = Math.atan2(peer.x, peer.z);
-      speedWant = 14;
-    } else if (quarry) {
+      speedWant = 13;
+    } else if (quarry && Math.hypot(quarry.x - peer.x, quarry.z - peer.z) < 260) {
       const dx = quarry.x - peer.x;
       const dz = quarry.z - peer.z;
       const gap = Math.hypot(dx, dz) || 1;
@@ -573,27 +605,26 @@ export function stepPeers(dt: number, time: number) {
       const noseZ = -Math.cos(peer.yaw);
       const ahead = (dx * noseX + dz * noseZ) / gap;
       const onStern = -((dx * quarry.fx + dz * quarry.fz) / gap);
-      const facing = noseX * quarry.fx + noseZ * quarry.fz;
       const aimX = quarry.x - quarry.fx * 26 + quarry.vx * 0.45;
       const aimZ = quarry.z - quarry.fz * 26 + quarry.vz * 0.45;
       const chase = Math.atan2(-(aimX - peer.x), -(aimZ - peer.z));
       const side = peer.id.endsWith("w") ? 1 : -1;
-      if (gap < 52 || (gap < 84 && facing < 0.35)) {
-        target = wrap(peer.yaw + side * 1.7);
-        speedWant = 11;
-      } else if (ahead < -0.25 && gap < 170) {
+      if (gap < 70) {
+        target = wrap(peer.yaw + side * 1.4);
+        speedWant = 12;
+      } else if (ahead < -0.4 && gap < 140) {
         const side = Math.sign(dx * Math.cos(peer.yaw) - dz * Math.sin(peer.yaw)) || 1;
-        target = wrap(peer.yaw + side * 1.05);
-        speedWant = 16;
-      } else if (onStern > 0.25 && gap < 260) {
-        target = chase;
-        speedWant = 16.5;
-      } else if (ahead > 0.15 && gap < 150) {
-        target = wrap(chase + side * 1.15);
+        target = wrap(peer.yaw + side * 0.7);
         speedWant = 14;
+      } else if (onStern > 0.55 && gap < 160) {
+        target = chase;
+        speedWant = 15;
+      } else if (ahead > 0.35 && gap < 120) {
+        target = wrap(chase + side * 0.8);
+        speedWant = 13;
       } else {
         target = chase;
-        speedWant = gap > 320 ? 15 : 13.5;
+        speedWant = 14;
       }
     } else if (time > peer.nextTurn) {
       peer.wander = wrap(peer.yaw + (Math.random() - 0.5) * 1.1);
@@ -616,14 +647,14 @@ export function stepPeers(dt: number, time: number) {
     }
 
     const delta = wrap(target - peer.yaw);
-    const steer = Math.max(-1, Math.min(1, delta / 0.55));
-    peer.rudder += (steer - peer.rudder) * Math.min(1, dt * 7);
+    const steer = Math.max(-1, Math.min(1, delta / 0.38));
+    peer.rudder += (steer - peer.rudder) * Math.min(1, dt * 4);
     const speedFactor = Math.max(0.18, Math.min(1.1, Math.abs(peer.speed) / 7.5));
-    const throttle = Math.max(-0.35, Math.min(1, speedWant / 16));
-    const yawRate = peer.rudder * 0.62 * (0.55 + speedFactor * 0.5 + Math.max(throttle, 0) * 0.24);
+    const throttle = Math.max(-0.2, Math.min(1, speedWant / 18));
+    const yawRate = peer.rudder * 0.72 * (0.55 + speedFactor * 0.5 + Math.max(throttle, 0) * 0.24);
     peer.yaw = wrap(peer.yaw + yawRate * dt);
-    const cruise = 17.4 * throttle;
-    peer.speed += (cruise - peer.speed) * Math.min(1, dt * 0.55);
+    const cruise = 22 * throttle;
+    peer.speed += (cruise - peer.speed) * Math.min(1, dt * 0.9);
     peer.x += -Math.sin(peer.yaw) * peer.speed * dt;
     peer.z += -Math.cos(peer.yaw) * peer.speed * dt;
 
@@ -637,116 +668,18 @@ export function stepPeers(dt: number, time: number) {
       const dz = quarry.z - peer.z;
       const gap = Math.hypot(dx, dz) || 1;
       const ahead = (dx * peer.fx + dz * peer.fz) / gap;
-      if (peer.torpedoWait <= 0 && gap > 70 && gap < 520 && ahead > 0.8) {
+      if (peer.torpedoWait <= 0 && gap > 180 && gap < 280 && ahead > 0.96) {
         launchTorpedo(peer.x, peer.z, peer.fx, peer.fz, peer.name);
-        peer.torpedoWait = TORPEDO_RELOAD;
+        peer.torpedoWait = TORPEDO_RELOAD * 1.8;
       }
-      if (peer.mineWait <= 0 && gap < 210 && ahead < 0.2) {
+      if (peer.mineWait <= 0 && gap < 120 && ahead < -0.35) {
         layMine(peer.x - peer.fx * 22, peer.z - peer.fz * 22, peer.name);
-        peer.mineWait = 4;
+        peer.mineWait = 11;
         playMine();
       }
     }
   }
   stepSorties(dt, time);
-}
-
-type Hull = {
-  id: string;
-  x: number;
-  z: number;
-  fx: number;
-  fz: number;
-  rx: number;
-  rz: number;
-  vx: number;
-  vz: number;
-  name: string;
-  hurt: (amount: number, by: string) => void;
-};
-
-function playerHull(): Hull {
-  return {
-    id: "you",
-    name: ship.name,
-    x: ship.x,
-    z: ship.z,
-    fx: ship.fx,
-    fz: ship.fz,
-    rx: ship.rx,
-    rz: ship.rz,
-    vx: ship.vx,
-    vz: ship.vz,
-    hurt: (amount, by) => {
-      hurtPlayer(amount, by);
-    },
-  };
-}
-
-function peerHull(peer: RemoteCarrier): Hull {
-  return {
-    id: peer.id,
-    name: peer.name,
-    x: peer.x,
-    z: peer.z,
-    fx: peer.fx,
-    fz: peer.fz,
-    rx: peer.rx,
-    rz: peer.rz,
-    vx: peer.vx,
-    vz: peer.vz,
-    hurt: (amount, by) => {
-      hurtPeer(peer, amount, by);
-    },
-  };
-}
-
-const HALF_BOW = 15.9;
-const HALF_STERN = 16.2;
-const HALF_BEAM = 5.1;
-
-function hullPoint(hull: Hull, beam: number, along: number) {
-  return {
-    x: hull.x + hull.rx * beam + hull.fx * along,
-    z: hull.z + hull.rz * beam + hull.fz * along,
-  };
-}
-
-/** Bow buried in the other ship's stern, headings almost the same. */
-function sternStrike(victim: Hull, hitter: Hull) {
-  const aim = hitter.fx * victim.fx + hitter.fz * victim.fz;
-  if (aim < 0.95) return false;
-  const dx = hitter.x - victim.x;
-  const dz = hitter.z - victim.z;
-  if (dx * victim.fx + dz * victim.fz > -6) return false;
-  const closing = (hitter.vx - victim.vx) * victim.fx + (hitter.vz - victim.vz) * victim.fz;
-  if (closing < 1.2) return false;
-  const bows = [
-    hullPoint(hitter, 0, HALF_BOW),
-    hullPoint(hitter, -1.6, HALF_BOW - 0.8),
-    hullPoint(hitter, 1.6, HALF_BOW - 0.8),
-  ];
-  for (const point of bows) {
-    const px = point.x - victim.x;
-    const pz = point.z - victim.z;
-    const along = px * victim.fx + pz * victim.fz;
-    const beam = px * victim.rx + pz * victim.rz;
-    if (along < -11 && along > -HALF_STERN - 0.2 && Math.abs(beam) < 3.1) return true;
-  }
-  return false;
-}
-
-function ram(a: Hull, b: Hull, time: number) {
-  const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-  if ((ramAt.get(key) ?? 0) > time) return;
-  const aStern = sternStrike(a, b);
-  const bStern = sternStrike(b, a);
-  if (!aStern && !bStern) return;
-  ramAt.set(key, time + 1.15);
-  const rel = Math.hypot(a.vx - b.vx, a.vz - b.vz);
-  const amount = Math.min(72, rel * 4.3);
-  if (aStern) a.hurt(amount, b.name);
-  if (bStern) b.hurt(amount, a.name);
 }
 
 const HULL_LONG = 16.15;
@@ -832,16 +765,5 @@ export function resolveRams(time: number, dt: number) {
   ship.shoveX = 0;
   ship.shoveZ = 0;
   if (!ship.started || run.falling || run.over || ship.hp <= 0) return;
-  const you = playerHull();
-  const alive = peers.filter((peer) => peer.hp > 0);
-  for (const peer of alive) ram(you, peerHull(peer), time);
-  for (let i = 0; i < alive.length; i++) {
-    for (let j = i + 1; j < alive.length; j++) {
-      const left = alive[i];
-      const right = alive[j];
-      if (!left || !right) continue;
-      ram(peerHull(left), peerHull(right), time);
-    }
-  }
   keepHullsApart(dt);
 }

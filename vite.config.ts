@@ -12,7 +12,37 @@ import { grokPwaPlugin } from "./scripts/grok-pwa-plugin.mjs";
 import { appEnvPlugin } from "./scripts/app-env-plugin.mjs";
 import { isMigrationFile } from "./scripts/migration-plan.mjs";
 
-/** The files `src/lib/db.ts` globs — same directory, same non-recursive scope. */
+/** Path-based previews request `/hds-…/` first. Serve the game instead of Not Found. */
+function previewPrefixPlugin(): Plugin {
+  const prefix = /^\/hds-[a-z0-9]+-\d+-[a-z0-9]+(?=\/|$)/i;
+  return {
+    name: "preview-prefix",
+    configureServer(server) {
+      const rewrite = (req: { url?: string; originalUrl?: string }, _res: unknown, next: () => void) => {
+        const url = req.url || "/";
+        const path = url.split("?")[0] ?? "/";
+        const match = prefix.exec(path);
+        if (match) {
+          const rest = path.slice(match[0].length) || "/";
+          const query = url.includes("?") ? url.slice(url.indexOf("?")) : "";
+          const nextUrl = `${rest.startsWith("/") ? rest : `/${rest}`}${query}`;
+          req.url = nextUrl;
+          req.originalUrl = nextUrl;
+        }
+        next();
+      };
+      server.middlewares.use(rewrite);
+      return () => {
+        const stack = server.middlewares.stack;
+        const index = stack.findIndex((layer) => layer.handle === rewrite);
+        if (index > 0) {
+          const [layer] = stack.splice(index, 1);
+          if (layer) stack.unshift(layer);
+        }
+      };
+    },
+  };
+}
 function hasGlobbedMigrations(root: string): boolean {
   try {
     return readdirSync(join(root, "migrations")).some(isMigrationFile);
@@ -162,6 +192,7 @@ export default defineConfig(({ command, isPreview }) => ({
   },
   resolve: { tsconfigPaths: true },
   plugins: [
+    previewPrefixPlugin(),
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.
     authPopupPlugin(),
