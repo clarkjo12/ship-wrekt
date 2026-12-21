@@ -21,6 +21,24 @@ const MINE_DAMAGE = 76;
 const TORPEDO_RELOAD = 15;
 const TORPEDO_SPEED = 46;
 const TORPEDO_DAMAGE = 180;
+const GUN_DAMAGE = 3.2;
+const GUN_INTERVAL = 0.08;
+const BOMB_DAMAGE = 184;
+const BOMB_RADIUS = 22;
+const BOMB_WAIT = 2.5;
+const RAM_DAMAGE = 25;
+const BOXES = [
+  [-5.1, 5.1, -0.12, 0.16, -15.85, 16.15],
+  [-3.3, 3.3, -2.66, -0.1, -12.4, 13.8],
+  [2.8, 4.9, 0.14, 2.3, 1.7, 9.1],
+  [3.0, 4.7, 1.97, 3.13, 4.1, 8.3],
+  [3.17, 4.53, 3.0, 3.7, 5.35, 7.75],
+  [3.82, 3.98, 3.25, 5.85, 6.62, 6.78],
+  [2.8, 5.0, 5.67, 5.76, 6.66, 6.74],
+  [3.03, 3.87, 4.86, 5.7, 4.93, 5.77],
+  [3.46, 3.58, 5.1, 6.35, 5.29, 5.41],
+  [4.66, 4.74, 2.48, 3.83, 4.88, 5.93],
+];
 const SPAWN_RIM = WORLD_R - 320;
 const CALM = 14;
 const STANDOFF = 520;
@@ -39,6 +57,8 @@ const humans = [];
 const ships = new Map();
 const mines = [];
 const torpedoes = [];
+const rounds = [];
+const bombs = [];
 const feed = [];
 let nextBot = 1;
 let feedSerial = 1;
@@ -62,6 +82,17 @@ function callsign() {
     if (!taken.has(name)) return name;
   }
   return `Sierra-${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}`;
+}
+
+function claimName(wanted, selfId) {
+  const base = String(wanted || "Carrier").trim().slice(0, 18) || "Carrier";
+  const taken = (name) => [...ships.values()].some((ship) => ship.id !== selfId && ship.name === name);
+  if (!taken(base)) return base;
+  for (let n = 2; n < 8; n++) {
+    const next = `${base.slice(0, 15)}-${n}`;
+    if (!taken(next)) return next;
+  }
+  return callsign();
 }
 
 function living(exceptId) {
@@ -116,6 +147,8 @@ function makeShip(id, name, bot) {
     boostArm: false,
     mineWait: 2,
     torpedoWait: 4,
+    gunWait: 0,
+    bombWait: 0,
     playing: true,
     sunkAge: 0,
     calm: CALM,
@@ -329,15 +362,124 @@ function stepShips(dt) {
   shoveBots();
 }
 
-function hullHit(ship, x, z) {
+function hitsHull(ship, x0, y0, z0, x1, y1, z1) {
   const { fx, fz } = yawVec(ship.yaw);
   const rx = -fz;
   const rz = fx;
-  const dx = x - ship.x;
-  const dz = z - ship.z;
-  const beam = dx * rx + dz * rz;
-  const along = -(dx * fx + dz * fz);
-  return Math.abs(beam) < 5.4 && along > -15.9 && along < 16.2;
+  const oy = 1.6;
+  const local = (x, y, z) => {
+    const dx = x - ship.x;
+    const dz = z - ship.z;
+    return [dx * rx + dz * rz, y - oy, -(dx * fx + dz * fz)];
+  };
+  const a = local(x0, y0, z0);
+  const b = local(x1, y1, z1);
+  const clip = (origin, delta, min, max, range) => {
+    if (Math.abs(delta) < 1e-8) return origin >= min && origin <= max;
+    let tA = (min - origin) / delta;
+    let tB = (max - origin) / delta;
+    if (tA > tB) {
+      const swap = tA;
+      tA = tB;
+      tB = swap;
+    }
+    range.t0 = Math.max(range.t0, tA);
+    range.t1 = Math.min(range.t1, tB);
+    return range.t0 <= range.t1;
+  };
+  for (const box of BOXES) {
+    const range = { t0: 0, t1: 1 };
+    if (!clip(a[0], b[0] - a[0], box[0], box[1], range)) continue;
+    if (!clip(a[1], b[1] - a[1], box[2], box[3], range)) continue;
+    if (!clip(a[2], b[2] - a[2], box[4], box[5], range)) continue;
+    return true;
+  }
+  return false;
+}
+
+function deckHit(ship, x, z) {
+  return hitsHull(ship, x, 1.6, z, x, 1.6, z);
+}
+
+function hurt(ship, amount, killerId) {
+  if (!ship || ship.hp <= 0 || amount <= 0) return;
+  ship.hp -= amount;
+  if (ship.hp <= 0) markSunk(ship, killerId);
+}
+
+function readPlane(msg) {
+  const plane = msg && msg.plane;
+  if (!plane || typeof plane !== "object") return null;
+  const raw = [plane.x, plane.y, plane.z, plane.nx, plane.ny, plane.nz, plane.vx, plane.vy, plane.vz].map(Number);
+  if (raw.some((n) => !Number.isFinite(n))) return null;
+  const [x, y, z, nx, ny, nz, vx, vy, vz] = raw;
+  if (Math.hypot(x, z) > WORLD_R + 40 || y < -8 || y > 140) return null;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  return {
+    x,
+    y,
+    z,
+    nx: nx / len,
+    ny: ny / len,
+    nz: nz / len,
+    vx: Math.max(-90, Math.min(90, vx)),
+    vy: Math.max(-90, Math.min(90, vy)),
+    vz: Math.max(-90, Math.min(90, vz)),
+    gun: Boolean(plane.gun),
+    bomb: Boolean(plane.bomb),
+    ram: Boolean(plane.ram),
+  };
+}
+
+function stepPlanes(dt) {
+  for (const human of humans) {
+    const ship = ships.get(human.id);
+    const plane = human.plane;
+    if (!ship || ship.hp <= 0 || !plane) {
+      human.ramLock = false;
+      continue;
+    }
+    ship.gunWait = Math.max(0, ship.gunWait - dt);
+    ship.bombWait = Math.max(0, ship.bombWait - dt);
+    if (plane.gun && ship.gunWait <= 0) {
+      ship.gunWait = GUN_INTERVAL;
+      rounds.push({
+        x: plane.x + plane.nx * 1.4,
+        y: plane.y + plane.ny * 1.4,
+        z: plane.z + plane.nz * 1.4,
+        vx: plane.vx + plane.nx * 150,
+        vy: plane.vy + plane.ny * 150,
+        vz: plane.vz + plane.nz * 150,
+        life: 2.35,
+        owner: ship.id,
+      });
+      if (rounds.length > 120) rounds.shift();
+    }
+    if (plane.bomb && ship.bombWait <= 0) {
+      ship.bombWait = BOMB_WAIT;
+      bombs.push({
+        x: plane.x,
+        y: plane.y - 1.4,
+        z: plane.z,
+        vx: plane.vx * 0.35,
+        vy: plane.vy * 0.2 - 2,
+        vz: plane.vz * 0.35,
+        life: 6,
+        owner: ship.id,
+      });
+      if (bombs.length > 24) bombs.shift();
+    }
+    if (plane.ram && !human.ramLock) {
+      human.ramLock = true;
+      const victims = [ship, ...ships.values()].filter((other, index, list) => other.hp > 0 && list.indexOf(other) === index);
+      for (const other of victims) {
+        if (!hitsHull(other, plane.x, plane.y, plane.z, plane.x, plane.y, plane.z)) continue;
+        hurt(other, RAM_DAMAGE, other.id === ship.id ? null : ship.id);
+        break;
+      }
+    }
+    if (!plane.ram) human.ramLock = false;
+  }
 }
 
 function stepWeapons(dt) {
@@ -348,30 +490,64 @@ function stepWeapons(dt) {
     for (const ship of ships.values()) {
       if (ship.hp <= 0) continue;
       if (ship.id === mine.owner && mine.age < 1.2) continue;
-      if (hullHit(ship, mine.x, mine.z) || Math.hypot(ship.x - mine.x, ship.z - mine.z) < 14) hit = ship;
+      if (deckHit(ship, mine.x, mine.z)) hit = ship;
     }
     if (!hit && mine.age < 40) continue;
-    if (hit) {
-      hit.hp -= MINE_DAMAGE;
-      if (hit.hp <= 0) markSunk(hit, mine.owner);
-    }
+    if (hit) hurt(hit, MINE_DAMAGE, mine.owner);
     mines.splice(i, 1);
   }
   for (let i = torpedoes.length - 1; i >= 0; i--) {
     const fish = torpedoes[i];
+    const x0 = fish.x;
+    const z0 = fish.z;
     fish.age += dt;
     fish.x += fish.fx * TORPEDO_SPEED * dt;
     fish.z += fish.fz * TORPEDO_SPEED * dt;
     let hit = null;
     for (const ship of ships.values()) {
       if (ship.hp <= 0 || ship.id === fish.owner) continue;
-      if (hullHit(ship, fish.x, fish.z) || Math.hypot(ship.x - fish.x, ship.z - fish.z) < 10) hit = ship;
+      if (hitsHull(ship, x0, 1.6, z0, fish.x, 1.6, fish.z)) hit = ship;
     }
-    if (hit) {
-      hit.hp -= TORPEDO_DAMAGE;
-      if (hit.hp <= 0) markSunk(hit, fish.owner);
-    }
+    if (hit) hurt(hit, TORPEDO_DAMAGE, fish.owner);
     if (hit || fish.age > 18 || Math.hypot(fish.x, fish.z) > WORLD_R) torpedoes.splice(i, 1);
+  }
+  for (let i = rounds.length - 1; i >= 0; i--) {
+    const round = rounds[i];
+    const x0 = round.x;
+    const y0 = round.y;
+    const z0 = round.z;
+    round.life -= dt;
+    round.x += round.vx * dt;
+    round.y += round.vy * dt;
+    round.z += round.vz * dt;
+    let hit = null;
+    if (round.life > 0 && round.y > 0) {
+      for (const ship of ships.values()) {
+        if (ship.hp <= 0 || ship.id === round.owner) continue;
+        if (hitsHull(ship, x0, y0, z0, round.x, round.y, round.z)) {
+          hit = ship;
+          break;
+        }
+      }
+    }
+    if (hit) hurt(hit, GUN_DAMAGE, round.owner);
+    if (hit || round.life <= 0 || round.y <= 0) rounds.splice(i, 1);
+  }
+  for (let i = bombs.length - 1; i >= 0; i--) {
+    const bomb = bombs[i];
+    bomb.vy -= 16 * dt;
+    bomb.x += bomb.vx * dt;
+    bomb.y += bomb.vy * dt;
+    bomb.z += bomb.vz * dt;
+    bomb.life -= dt;
+    if (bomb.y > 1 && bomb.life > 0) continue;
+    for (const ship of ships.values()) {
+      if (ship.hp <= 0 || ship.id === bomb.owner) continue;
+      const dist = Math.hypot(ship.x - bomb.x, ship.z - bomb.z);
+      if (dist >= BOMB_RADIUS) continue;
+      hurt(ship, BOMB_DAMAGE * (1 - dist / BOMB_RADIUS), bomb.owner);
+    }
+    bombs.splice(i, 1);
   }
 }
 
@@ -407,6 +583,14 @@ function snapshot(human) {
       speed: ship.speed,
       kills: ship.kills,
     })),
+    torpedoes: torpedoes.map((fish) => ({
+      x: fish.x,
+      z: fish.z,
+      fx: fish.fx,
+      fz: fish.fz,
+      owner: fish.owner,
+    })),
+    mines: mines.map((mine) => ({ x: mine.x, z: mine.z, owner: mine.owner })),
   };
 }
 
@@ -416,6 +600,7 @@ function applyInput(human, input) {
   ship.throttle = Math.max(-1, Math.min(1, Number(input.throttle) || 0));
   ship.steer = Math.max(-1, Math.min(1, Number(input.steer) || 0));
   ship.wantBoost = Boolean(input.boost);
+  human.plane = readPlane(input);
   if (input.mine && ship.mineWait <= 0) {
     const { fx, fz } = yawVec(ship.yaw);
     mines.push({ x: ship.x - fx * 22, z: ship.z - fz * 22, owner: ship.id, age: 0 });
@@ -454,6 +639,7 @@ setInterval(() => {
   while (acc >= TICK) {
     stepBots(TICK);
     stepShips(TICK);
+    stepPlanes(TICK);
     stepWeapons(TICK);
     reap();
     acc -= TICK;
@@ -476,7 +662,7 @@ function attach(socket) {
     try {
       const msg = JSON.parse(String(raw));
       if (msg.t === "hello" && typeof msg.name === "string") {
-        human.name = msg.name.slice(0, 18) || human.name;
+        human.name = claimName(msg.name, id);
         const ship = ships.get(id);
         if (ship) ship.name = human.name;
       }

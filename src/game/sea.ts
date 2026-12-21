@@ -1,7 +1,7 @@
 import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
-import { notePlaneDown, run, ship, wreck } from "@/game/sim";
+import { notePlaneDown, run, ship, shot, wreck } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -15,6 +15,11 @@ export type SeaShip = {
   kills?: number;
 };
 
+export type SeaOrdnance = {
+  torpedoes: Array<{ x: number; z: number; fx: number; fz: number; owner: string }>;
+  mines: Array<{ x: number; z: number; owner: string }>;
+};
+
 export const sea = {
   on: false,
   id: "",
@@ -22,6 +27,7 @@ export const sea = {
   ahead: 0,
   ships: [] as SeaShip[],
   serverHp: 540,
+  ordnance: { torpedoes: [], mines: [] } as SeaOrdnance,
 };
 
 let socket: WebSocket | null = null;
@@ -147,6 +153,7 @@ export function glideFrame(dt: number) {
         local.speed += (me.speed - local.speed) * pull;
       }
     }
+    if (me.name) ship.name = me.name;
     paintHp(me.hp);
   }
   const fx = -Math.sin(local.yaw);
@@ -229,11 +236,17 @@ function applyWorld(data: {
   kills?: number;
   feed?: Array<{ id: number; killer: string; victim: string }>;
   ships?: SeaShip[];
+  torpedoes?: SeaOrdnance["torpedoes"];
+  mines?: SeaOrdnance["mines"];
 }) {
   if (data.id) sea.id = data.id;
   sea.seat = data.seat === "queue" ? "queue" : "play";
   sea.ahead = data.ahead ?? 0;
   sea.ships = data.ships ?? [];
+  sea.ordnance = {
+    torpedoes: data.torpedoes ?? [],
+    mines: data.mines ?? [],
+  };
   sea.on = true;
   lobby.seat = "play";
   lobby.ahead = sea.ahead;
@@ -247,6 +260,7 @@ function applyWorld(data: {
   showShips(sea.ships);
   const me = sea.ships.find((item) => item.id === sea.id);
   if (me) {
+    if (me.name) ship.name = me.name;
     paintHp(me.hp);
     if (typeof data.kills === "number") run.kills = data.kills;
     else if (typeof me.kills === "number") run.kills = me.kills;
@@ -284,6 +298,24 @@ export function connectSea(name: string) {
   timer = window.setInterval(() => {
     if (!sea.on || ws.readyState !== WebSocket.OPEN) return;
     const controls = readControls();
+    const flying = shot.active || shot.reportRam;
+    const plane = flying
+      ? {
+          x: shot.x,
+          y: shot.y,
+          z: shot.z,
+          nx: shot.nx,
+          ny: shot.ny,
+          nz: shot.nz,
+          vx: shot.vx,
+          vy: shot.vy,
+          vz: shot.vz,
+          gun: shot.active && controls.gunHeld,
+          bomb: shot.active && controls.bombHeld,
+          ram: shot.reportRam,
+        }
+      : null;
+    shot.reportRam = false;
     ws.send(
       JSON.stringify({
         t: "in",
@@ -292,6 +324,7 @@ export function connectSea(name: string) {
         boost: controls.boostHeld,
         mine: controls.bombHeld,
         torpedo: controls.torpedoHeld,
+        plane,
       }),
     );
   }, 16);

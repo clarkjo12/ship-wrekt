@@ -592,6 +592,7 @@ export const shot = {
   burst: 0,
   hp: JET_HP,
   maxHp: JET_HP,
+  reportRam: false,
 };
 
 export type Mote = {

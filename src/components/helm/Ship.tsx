@@ -147,7 +147,7 @@ function stepMotes(dt: number, time: number, px: number, py: number, pz: number)
         if (gunHit) {
           const owner = round.owner || ship.name;
           const blow = round.chip > 0 ? "" : `${owner} hit ${peer.name} with guns`;
-          hurtPeer(peer, tune.gunDamage, owner, blow);
+          if (!sea.on) hurtPeer(peer, tune.gunDamage, owner, blow);
           playStrike(0.55);
           spent = true;
           break;
@@ -159,7 +159,7 @@ function stepMotes(dt: number, time: number, px: number, py: number, pz: number)
       let spent = false;
       if (roundTouchesHull(round, dt, px, py, pz, ship.fx, ship.fz, ship.rx, ship.rz)) {
         const owner = round.owner || "Sea";
-        hurtPlayer(tune.gunDamage, owner, `${owner} hit ${ship.name} with guns`);
+        if (!sea.on) hurtPlayer(tune.gunDamage, owner, `${owner} hit ${ship.name} with guns`);
         playStrike();
         spent = true;
       }
@@ -312,8 +312,11 @@ function strikeHull(time: number, dt: number) {
     )
   ) {
     const line = `${ship.name} crashed into ${ship.name}`;
-    hurtPlayer(25, ship.name, line);
-    if (ship.hp > 0) notePlaneDown(ship.name, ship.name, line);
+    if (sea.on) shot.reportRam = true;
+    else {
+      hurtPlayer(25, ship.name, line);
+      if (ship.hp > 0) notePlaneDown(ship.name, ship.name, line);
+    }
     return ship.name;
   }
   for (const peer of peers) {
@@ -342,8 +345,11 @@ function strikeHull(time: number, dt: number) {
       )
     ) {
       const line = `${ship.name} crashed into ${peer.name}`;
-      const sunk = hurtPeer(peer, 25, ship.name, line);
-      if (!sunk) notePlaneDown(ship.name, peer.name, line);
+      if (sea.on) shot.reportRam = true;
+      else {
+        const sunk = hurtPeer(peer, 25, ship.name, line);
+        if (!sunk) notePlaneDown(ship.name, peer.name, line);
+      }
       return peer.name;
     }
   }
@@ -430,7 +436,7 @@ function blast(x: number, z: number, foe: boolean, owner: string) {
   };
   if (foe) {
     hit(ship.x, ship.z, (amount) => {
-      if (amount <= 0) return;
+      if (amount <= 0 || sea.on) return;
       const line = `${owner} hit ${ship.name} with a bomb`;
       const sunk = hurtPlayer(amount, owner, line);
       if (!sunk) notePlaneDown(owner, ship.name, line);
@@ -439,7 +445,7 @@ function blast(x: number, z: number, foe: boolean, owner: string) {
     for (const peer of peers) {
       if (peer.hp <= 0) continue;
       hit(peer.x, peer.z, (amount) => {
-        if (amount <= 0) return;
+        if (amount <= 0 || sea.on) return;
         const line = `${owner} hit ${peer.name} with a bomb`;
         const sunk = hurtPeer(peer, amount, owner, line);
         if (!sunk) notePlaneDown(owner, peer.name, line);
@@ -509,8 +515,10 @@ function stepTorpedoes(dt: number, time: number) {
     if (clearOfPlayer && strike(ship.x, ship.y, ship.z, ship.fx, ship.fz, ship.rx, ship.rz)) {
       const owner = fish.owner || ship.name;
       const line = `${owner} hit ${ship.name} with a torpedo`;
-      const sunk = hurtPlayer(TORPEDO_DAMAGE, owner, line);
-      if (!sunk) notePlaneDown(owner, ship.name, line);
+      if (!sea.on) {
+        const sunk = hurtPlayer(TORPEDO_DAMAGE, owner, line);
+        if (!sunk) notePlaneDown(owner, ship.name, line);
+      }
       playStrike();
       spawnMote(splashes, fish.x, fish.y, fish.z, 0, 2.2, 0, 1);
       fish.live = false;
@@ -522,8 +530,10 @@ function stepTorpedoes(dt: number, time: number) {
       if (!strike(peer.x, deck, peer.z, peer.fx, peer.fz, peer.rx, peer.rz)) continue;
       const owner = fish.owner || ship.name;
       const line = `${owner} hit ${peer.name} with a torpedo`;
-      const sunk = hurtPeer(peer, TORPEDO_DAMAGE, owner, line);
-      if (!sunk) notePlaneDown(owner, peer.name, line);
+      if (!sea.on) {
+        const sunk = hurtPeer(peer, TORPEDO_DAMAGE, owner, line);
+        if (!sunk) notePlaneDown(owner, peer.name, line);
+      }
       playStrike(0.7);
       spawnMote(splashes, fish.x, fish.y, fish.z, 0, 2.2, 0, 1);
       fish.live = false;
@@ -570,14 +580,15 @@ function burstMine(mine: (typeof mines)[number], time: number) {
     return;
   }
   const line = victim === layer ? `${victim} ran into their own mine` : `${layer} hit ${victim} with a mine`;
-  const sunk =
-    victim === ship.name
+  const sunk = sea.on
+    ? false
+    : victim === ship.name
       ? hurtPlayer(MINE_DAMAGE, layer, line)
       : (() => {
           const peer = peers.find((item) => item.name === victim && item.hp > 0);
           return peer ? hurtPeer(peer, MINE_DAMAGE, layer, line) : false;
         })();
-  if (!sunk) notePlaneDown(layer, victim, line);
+  if (!sea.on && !sunk) notePlaneDown(layer, victim, line);
   if (victim === layer) playMine();
   else playBomb();
 }

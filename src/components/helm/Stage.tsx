@@ -9,6 +9,7 @@ import { skyAngle } from "@/game/sky";
 import { waveHeight } from "@/game/waves";
 import { Lamp, Phantom, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
+import { sea } from "@/game/sea";
 
 const eye = new THREE.Vector3();
 const aim = new THREE.Vector3();
@@ -861,6 +862,59 @@ export function HullBar({ read, y = 6.6 }: { read: () => number; y?: number }) {
   );
 }
 
+function RemoteOrdnance() {
+  const torps = useRef<Array<THREE.Mesh | null>>([]);
+  const mines = useRef<Array<THREE.Mesh | null>>([]);
+  useFrame(({ clock }) => {
+    const time = clock.elapsedTime;
+    const fish = (sea.ordnance.torpedoes || []).filter((item) => item.owner !== sea.id);
+    const drops = (sea.ordnance.mines || []).filter((item) => item.owner !== sea.id);
+    torps.current.forEach((mesh, index) => {
+      if (!mesh) return;
+      const item = fish[index];
+      mesh.visible = Boolean(item);
+      if (!item) return;
+      mesh.position.set(item.x, 0.7, item.z);
+      mesh.lookAt(item.x + item.fx, 0.7, item.z + item.fz);
+    });
+    mines.current.forEach((mesh, index) => {
+      if (!mesh) return;
+      const item = drops[index];
+      mesh.visible = Boolean(item);
+      if (!item) return;
+      mesh.position.set(item.x, 0.55 + Math.sin(time * 1.4 + index) * 0.08, item.z);
+    });
+  });
+  return (
+    <>
+      {Array.from({ length: 8 }, (_, index) => (
+        <mesh
+          key={`remote-torp-${index}`}
+          ref={(node) => {
+            torps.current[index] = node;
+          }}
+          visible={false}
+        >
+          <boxGeometry args={[0.55, 0.42, 4.8]} />
+          <meshBasicMaterial color="#c4553a" toneMapped={false} />
+        </mesh>
+      ))}
+      {Array.from({ length: 12 }, (_, index) => (
+        <mesh
+          key={`remote-mine-${index}`}
+          ref={(node) => {
+            mines.current[index] = node;
+          }}
+          visible={false}
+        >
+          <sphereGeometry args={[0.85, 10, 8]} />
+          <meshBasicMaterial color="#1c2428" />
+        </mesh>
+      ))}
+    </>
+  );
+}
+
 export function Seascape() {
   return (
     <>
@@ -876,6 +930,7 @@ export function Seascape() {
       ))}
       <Flyer />
       <Ordnance />
+      <RemoteOrdnance />
       <TorpedoMarks />
     </>
   );
