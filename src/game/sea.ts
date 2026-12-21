@@ -298,7 +298,7 @@ export function connectSea(name: string) {
   timer = window.setInterval(() => {
     if (!sea.on || ws.readyState !== WebSocket.OPEN) return;
     const controls = readControls();
-    const flying = shot.active || shot.reportRam;
+    const flying = shot.active;
     const plane = flying
       ? {
           x: shot.x,
@@ -310,12 +310,10 @@ export function connectSea(name: string) {
           vx: shot.vx,
           vy: shot.vy,
           vz: shot.vz,
-          gun: shot.active && controls.gunHeld,
-          bomb: shot.active && controls.bombHeld,
-          ram: shot.reportRam,
+          gun: controls.gunHeld,
+          bomb: controls.bombHeld,
         }
       : null;
-    shot.reportRam = false;
     ws.send(
       JSON.stringify({
         t: "in",

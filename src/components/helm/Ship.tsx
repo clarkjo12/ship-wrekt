@@ -311,12 +311,6 @@ function strikeHull(time: number, dt: number) {
       ship.rz,
     )
   ) {
-    const line = `${ship.name} crashed into ${ship.name}`;
-    if (sea.on) shot.reportRam = true;
-    else {
-      hurtPlayer(25, ship.name, line);
-      if (ship.hp > 0) notePlaneDown(ship.name, ship.name, line);
-    }
     return ship.name;
   }
   for (const peer of peers) {
@@ -344,12 +338,6 @@ function strikeHull(time: number, dt: number) {
         peer.rz,
       )
     ) {
-      const line = `${ship.name} crashed into ${peer.name}`;
-      if (sea.on) shot.reportRam = true;
-      else {
-        const sunk = hurtPeer(peer, 25, ship.name, line);
-        if (!sunk) notePlaneDown(ship.name, peer.name, line);
-      }
       return peer.name;
     }
   }

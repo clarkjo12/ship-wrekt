@@ -24,9 +24,8 @@ const TORPEDO_DAMAGE = 180;
 const GUN_DAMAGE = 3.2;
 const GUN_INTERVAL = 0.08;
 const BOMB_DAMAGE = 184;
-const BOMB_RADIUS = 22;
 const BOMB_WAIT = 2.5;
-const RAM_DAMAGE = 25;
+const JET_MAX = 150;
 const BOXES = [
   [-5.1, 5.1, -0.12, 0.16, -15.85, 16.15],
   [-3.3, 3.3, -2.66, -0.1, -12.4, 13.8],
@@ -422,63 +421,71 @@ function readPlane(msg) {
     nx: nx / len,
     ny: ny / len,
     nz: nz / len,
-    vx: Math.max(-90, Math.min(90, vx)),
-    vy: Math.max(-90, Math.min(90, vy)),
-    vz: Math.max(-90, Math.min(90, vz)),
+    vx: Math.max(-JET_MAX, Math.min(JET_MAX, vx)),
+    vy: Math.max(-JET_MAX, Math.min(JET_MAX, vy)),
+    vz: Math.max(-JET_MAX, Math.min(JET_MAX, vz)),
     gun: Boolean(plane.gun),
     bomb: Boolean(plane.bomb),
-    ram: Boolean(plane.ram),
   };
+}
+
+function takePlane(human, ship, reported) {
+  if (!reported) {
+    human.jet = null;
+    return;
+  }
+  const now = Date.now();
+  const jet = human.jet;
+  if (!jet) {
+    const gap = Math.hypot(reported.x - ship.x, reported.z - ship.z);
+    if (gap > 55 || reported.y > 28) return;
+    human.jet = { ...reported, at: now };
+    return;
+  }
+  const dt = (now - jet.at) / 1000;
+  if (dt < 0.012) return;
+  const step = Math.hypot(reported.x - jet.x, reported.y - jet.y, reported.z - jet.z);
+  if (step > JET_MAX * Math.min(dt, 1.2)) return;
+  Object.assign(jet, reported, { at: now });
 }
 
 function stepPlanes(dt) {
   for (const human of humans) {
     const ship = ships.get(human.id);
-    const plane = human.plane;
-    if (!ship || ship.hp <= 0 || !plane) {
-      human.ramLock = false;
-      continue;
-    }
+    const jet = human.jet;
+    if (!ship || ship.hp <= 0 || !jet) continue;
     ship.gunWait = Math.max(0, ship.gunWait - dt);
     ship.bombWait = Math.max(0, ship.bombWait - dt);
-    if (plane.gun && ship.gunWait <= 0) {
+    const pace = Math.min(JET_MAX, Math.hypot(jet.vx, jet.vy, jet.vz));
+    if (jet.gun && ship.gunWait <= 0) {
       ship.gunWait = GUN_INTERVAL;
       rounds.push({
-        x: plane.x + plane.nx * 1.4,
-        y: plane.y + plane.ny * 1.4,
-        z: plane.z + plane.nz * 1.4,
-        vx: plane.vx + plane.nx * 150,
-        vy: plane.vy + plane.ny * 150,
-        vz: plane.vz + plane.nz * 150,
+        x: jet.x + jet.nx * 1.4,
+        y: jet.y + jet.ny * 1.4,
+        z: jet.z + jet.nz * 1.4,
+        vx: jet.nx * (pace + 150),
+        vy: jet.ny * (pace + 150),
+        vz: jet.nz * (pace + 150),
         life: 2.35,
         owner: ship.id,
       });
       if (rounds.length > 120) rounds.shift();
     }
-    if (plane.bomb && ship.bombWait <= 0) {
+    if (jet.bomb && ship.bombWait <= 0) {
       ship.bombWait = BOMB_WAIT;
       bombs.push({
-        x: plane.x,
-        y: plane.y - 1.4,
-        z: plane.z,
-        vx: plane.vx * 0.35,
-        vy: plane.vy * 0.2 - 2,
-        vz: plane.vz * 0.35,
+        x: jet.x,
+        y: jet.y - 1.4,
+        z: jet.z,
+        vx: jet.nx * pace * 0.35,
+        vy: jet.ny * pace * 0.2 - 2,
+        vz: jet.nz * pace * 0.35,
         life: 6,
         owner: ship.id,
+        armed: jet.y - 1.4,
       });
       if (bombs.length > 24) bombs.shift();
     }
-    if (plane.ram && !human.ramLock) {
-      human.ramLock = true;
-      const victims = [ship, ...ships.values()].filter((other, index, list) => other.hp > 0 && list.indexOf(other) === index);
-      for (const other of victims) {
-        if (!hitsHull(other, plane.x, plane.y, plane.z, plane.x, plane.y, plane.z)) continue;
-        hurt(other, RAM_DAMAGE, other.id === ship.id ? null : ship.id);
-        break;
-      }
-    }
-    if (!plane.ram) human.ramLock = false;
   }
 }
 
@@ -535,19 +542,27 @@ function stepWeapons(dt) {
   }
   for (let i = bombs.length - 1; i >= 0; i--) {
     const bomb = bombs[i];
+    const x0 = bomb.x;
+    const y0 = bomb.y;
+    const z0 = bomb.z;
     bomb.vy -= 16 * dt;
     bomb.x += bomb.vx * dt;
     bomb.y += bomb.vy * dt;
     bomb.z += bomb.vz * dt;
     bomb.life -= dt;
-    if (bomb.y > 1 && bomb.life > 0) continue;
-    for (const ship of ships.values()) {
-      if (ship.hp <= 0 || ship.id === bomb.owner) continue;
-      const dist = Math.hypot(ship.x - bomb.x, ship.z - bomb.z);
-      if (dist >= BOMB_RADIUS) continue;
-      hurt(ship, BOMB_DAMAGE * (1 - dist / BOMB_RADIUS), bomb.owner);
+    const fallen = bomb.armed - bomb.y > 1.5;
+    let hit = null;
+    if (fallen) {
+      for (const ship of ships.values()) {
+        if (ship.hp <= 0 || ship.id === bomb.owner) continue;
+        if (hitsHull(ship, x0, y0, z0, bomb.x, bomb.y, bomb.z)) {
+          hit = ship;
+          break;
+        }
+      }
     }
-    bombs.splice(i, 1);
+    if (hit) hurt(hit, BOMB_DAMAGE, bomb.owner);
+    if (hit || bomb.y <= 0.4 || bomb.life <= 0) bombs.splice(i, 1);
   }
 }
 
@@ -596,11 +611,14 @@ function snapshot(human) {
 
 function applyInput(human, input) {
   const ship = ships.get(human.id);
-  if (!ship || human.seat !== "play" || ship.hp <= 0) return;
+  if (!ship || human.seat !== "play" || ship.hp <= 0) {
+    human.jet = null;
+    return;
+  }
   ship.throttle = Math.max(-1, Math.min(1, Number(input.throttle) || 0));
   ship.steer = Math.max(-1, Math.min(1, Number(input.steer) || 0));
   ship.wantBoost = Boolean(input.boost);
-  human.plane = readPlane(input);
+  takePlane(human, ship, readPlane(input));
   if (input.mine && ship.mineWait <= 0) {
     const { fx, fz } = yawVec(ship.yaw);
     mines.push({ x: ship.x - fx * 22, z: ship.z - fz * 22, owner: ship.id, age: 0 });

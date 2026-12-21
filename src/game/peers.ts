@@ -1,6 +1,6 @@
 import { lobby } from "@/game/lobby";
 import { playFire, playMine, playTorpedo } from "@/game/audio";
-import { WORLD_R, bombs, claimSign, flightScale, hurtPeer, hurtPlayer, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
+import { WORLD_R, bombs, claimSign, flightScale, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
 import { jetTouchesCarrier } from "@/components/helm/parts";
 import { waveHeight } from "@/game/waves";
 
@@ -331,14 +331,7 @@ function stepSorties(dt: number, time: number) {
     const struck = sortieStrike(sortie, dt, time, peer.id);
     if (struck && sortie.y < 22) {
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 0, 3, 0, 1);
-      const line = `${peer.name} crashed into ${struck}`;
-      let sunk = false;
-      if (struck === ship.name) sunk = hurtPlayer(25, peer.name, line);
-      else {
-        const victim = peers.find((item) => item.name === struck && item.hp > 0);
-        if (victim) sunk = hurtPeer(victim, 25, peer.name, line);
-      }
-      if (!sunk) notePlaneDown(struck, peer.name, line);
+      notePlaneDown(peer.name, struck, `${peer.name} flew into ${struck}`);
       sortie.live = false;
       peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;
