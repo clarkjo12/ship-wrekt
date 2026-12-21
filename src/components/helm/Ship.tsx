@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import {
   CuboidCollider,
@@ -675,7 +675,13 @@ function ownTag() {
 }
 
 function OwnTag() {
-  const tag = useMemo(() => ownTag(), []);
+  const [mark, setMark] = useState(0);
+  useEffect(() => {
+    const sync = () => setMark((n) => n + 1);
+    window.addEventListener("keel-sign", sync);
+    return () => window.removeEventListener("keel-sign", sync);
+  }, []);
+  const tag = useMemo(() => ownTag(), [mark]);
   useEffect(() => {
     return () => {
       tag.material.map?.dispose();
@@ -743,6 +749,12 @@ function dropNearCenter(rb: RapierRigidBody) {
 
 export function Ship() {
   const body = useRef<RapierRigidBody>(null);
+  const [mark, setMark] = useState(0);
+  useEffect(() => {
+    const sync = () => setMark((n) => n + 1);
+    window.addEventListener("keel-sign", sync);
+    return () => window.removeEventListener("keel-sign", sync);
+  }, []);
   const rotor = useRef<THREE.Group>(null);
   const propPort = useRef<THREE.Group>(null);
   const propStbd = useRef<THREE.Group>(null);
@@ -754,7 +766,7 @@ export function Ship() {
   const serverDeath = useRef(false);
   const model = useMemo(
     () => buildCarrier({ hull: ship.hull, name: ship.name.toUpperCase() }),
-    [],
+    [mark],
   );
 
   useEffect(() => {

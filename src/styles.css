@@ -137,6 +137,11 @@
   text-transform: uppercase;
 }
 
+.title-mark {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #fff;
+}
+
 .title {
   margin: 8px 0 0;
   font-family: var(--font-display);
@@ -161,6 +166,119 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.name-block {
+  --hull-w: calc(3ch + 0.24em + 4px + 0.55rem);
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) auto minmax(0, 3fr);
+  grid-template-rows: auto 48px;
+  margin-top: 16px;
+  position: relative;
+}
+
+.name-block::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  left: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  height: 48px;
+  width: calc((100% - 1.35rem) * 0.4 + 1.35rem + var(--hull-w));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-bg);
+  pointer-events: none;
+}
+
+.name-block .field-label {
+  margin: 0 0 8px;
+}
+
+.name-label-word {
+  text-align: right;
+  padding-right: 1px;
+}
+
+.name-label-code {
+  width: var(--hull-w);
+  justify-self: start;
+  text-align: center;
+}
+
+.name-label-dash,
+.name-dash {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+}
+
+.name-label-dash {
+  margin: 0 0 8px;
+  color: var(--color-fg);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.name-block .field {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 48px;
+  margin-top: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  box-shadow: none;
+}
+
+.name-block .field:focus,
+.name-block .field:focus-visible {
+  outline: none;
+  z-index: 2;
+  background: var(--color-bg);
+  border-color: #fff;
+  box-shadow: 0 0 0 1px #fff;
+}
+
+.name-block .name-word {
+  min-width: 0;
+  text-align: right;
+  padding-right: 1px;
+}
+
+.name-block .name-code {
+  width: var(--hull-w);
+  flex: none;
+  min-width: 0;
+  text-align: left;
+  padding: 0 0 0 1px;
+  letter-spacing: 0.12em;
+}
+
+.name-dash {
+  position: relative;
+  z-index: 3;
+  background: transparent;
+  border: 0;
+  color: var(--color-fg);
+  font-weight: 700;
+}
+
+.name-code-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  min-width: 0;
+}
+
+.name-roll {
+  margin-left: auto;
+  min-height: 48px;
+  padding: 0 14px;
+  white-space: nowrap;
 }
 
 .field {

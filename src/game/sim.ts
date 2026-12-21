@@ -128,10 +128,11 @@ export function claimSign(slot: string): Sign {
   return rolled;
 }
 
-export function savePlayerName(name: string) {
-  const current = signBook.you ?? { name, hull: ship.hull };
-  signBook = { ...signBook, you: { name, hull: current.hull } };
+export function savePlayerName(name: string, hull = ship.hull) {
+  const mark = hull.slice(0, 3) || ship.hull;
+  signBook = { ...signBook, you: { name, hull: mark } };
   writeSigns(signBook);
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("keel-sign"));
 }
 
 ship.name = "Alpha-100";

@@ -9,6 +9,7 @@ import { readFileSync, existsSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer, request as forward } from "node:http";
+import { connect as connectTcp } from "node:net";
 import { WebSocketServer } from "ws";
 
 const PORT = Number(process.env.PORT || 8090);
@@ -728,7 +729,7 @@ const http = createServer((req, res) => {
     res.end("ok");
     return;
   }
-  if ((path === "/" || path === "/index.html") && existsSync(pageFile)) {
+  if ((path === "/" || path === "/index.html") && existsSync(pageFile) && process.env.DEV_PAGE !== "1") {
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
@@ -746,13 +747,14 @@ const http = createServer((req, res) => {
       return;
     }
   }
+  const headers = { ...req.headers, host: "127.0.0.1:8080" };
   const upstream = forward(
     {
       hostname: "127.0.0.1",
       port: 8080,
       path: req.url,
       method: req.method,
-      headers: req.headers,
+      headers,
     },
     (up) => {
       res.writeHead(up.statusCode || 502, up.headers);
@@ -770,13 +772,30 @@ const http = createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true });
 http.on("upgrade", (req, socket, head) => {
   const path = (req.url || "").split("?")[0];
-  if (path !== "/sea") {
+  if (path === "/sea") {
+    wss.handleUpgrade(req, socket, head, (ws) => attach(ws));
+    return;
+  }
+  if (process.env.DEV_PAGE !== "1") {
     socket.destroy();
     return;
   }
-  wss.handleUpgrade(req, socket, head, (ws) => attach(ws));
+  const upstream = connectTcp(8080, "127.0.0.1", () => {
+    const headers = { ...req.headers, host: "127.0.0.1:8080" };
+    const lines = [`${req.method || "GET"} ${req.url} HTTP/1.1`];
+    for (const [key, value] of Object.entries(headers)) {
+      if (value == null) continue;
+      lines.push(`${key}: ${Array.isArray(value) ? value.join(", ") : value}`);
+    }
+    upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+    if (head?.length) upstream.write(head);
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+  });
+  upstream.on("error", () => socket.destroy());
+  socket.on("error", () => upstream.destroy());
 });
 
-http.listen(PORT, "0.0.0.0", () => {
+http.listen(PORT, process.env.HOST || "0.0.0.0", () => {
   console.log(`[sea] listening on ${PORT} world ${WORLD_R}`);
 });

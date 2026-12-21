@@ -5,7 +5,7 @@ import { skyHold } from "@/game/sky";
 import { glow } from "@/game/glow";
 import { acknowledgeHeld, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
 import { installCrashLog, perf, perfLines } from "@/game/perf";
-import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, killNotes, planeNotes, resetTune, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
+import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, killNotes, planeNotes, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
 import { Online } from "@/components/Online";
 import { lobby } from "@/game/lobby";
 import { peers, sorties } from "@/game/peers";
@@ -377,11 +377,19 @@ function hold(
   touch[key] = down;
 }
 
+function signParts(full: string, hull: string) {
+  const cut = full.lastIndexOf("-");
+  const word = (cut > 0 ? full.slice(0, cut) : full).replace(/-/g, "").slice(0, 12);
+  const code = (cut > 0 ? full.slice(cut + 1) : hull).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
+  return { word: word || "Alpha", code: code || "100" };
+}
+
 export function Overlay() {
   const [started, setStarted] = useState(() => ship.started);
   const [best, setBest] = useState(0);
-  const [name, setName] = useState(ship.name);
-  const [hull, setHull] = useState(ship.hull);
+  const opened = signParts(ship.name, ship.hull);
+  const [word, setWord] = useState(opened.word);
+  const [code, setCode] = useState(opened.code);
   const [snap, setSnap] = useState<Snap>(() => readSnap());
   const [debug, setDebug] = useState(false);
   const [stats, setStats] = useState(false);
@@ -389,8 +397,9 @@ export function Overlay() {
 
   useEffect(() => {
     const rolled = adoptPlayerSign();
-    setName(rolled.name);
-    setHull(rolled.hull);
+    const parts = signParts(rolled.name, rolled.hull);
+    setWord(parts.word);
+    setCode(parts.code);
   }, []);
 
   useEffect(() => {
@@ -431,14 +440,23 @@ export function Overlay() {
     setBest(snap.score);
   }, [started, snap.over, snap.score, best]);
 
+  const reroll = () => {
+    const rolled = rollCallsign();
+    const parts = signParts(rolled.name, rolled.hull);
+    setWord(parts.word);
+    setCode(parts.code);
+  };
+
   const begin = () => {
-    const trimmed = name.trim().slice(0, 18);
-    if (trimmed) ship.name = trimmed;
+    const call = word.trim().replace(/-/g, "").slice(0, 12) || "Alpha";
+    const mark = code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "100";
+    ship.name = `${call}-${mark}`;
+    ship.hull = mark;
     ship.pendingDrop = true;
     ship.started = true;
     setStarted(true);
     try {
-      savePlayerName(ship.name);
+      savePlayerName(ship.name, mark);
     } catch {
       /* name can still be used this session */
     }
@@ -464,7 +482,7 @@ export function Overlay() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [started, name]);
+  }, [started, word, code]);
 
   const heading = String(Math.round(snap.heading)).padStart(3, "0");
   const knots = `${snap.knots < 0 ? "−" : ""}${Math.abs(snap.knots).toFixed(1)}`;
@@ -476,25 +494,64 @@ export function Overlay() {
       {!started ? (
         <div className="scrim">
           <section className="panel">
-            <p className="kicker">CVN-{hull}</p>
-            <h1 className="title">Ship-Wrekt</h1>
-            <label className="field-label" htmlFor="ship-name">
-              Ship name
-            </label>
-            <input
-              id="ship-name"
-              className="field"
-              value={name}
-              maxLength={18}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                event.preventDefault();
-                begin();
-              }}
-            />
+            <h1 className="title title-mark">Ship-Wrekt</h1>
+            <div className="name-block">
+              <label className="field-label name-label-word" htmlFor="ship-word">
+                Ship name
+              </label>
+              <span className="name-label-dash" aria-hidden="true">
+                -
+              </span>
+              <label className="field-label name-label-code" htmlFor="ship-code">
+                CVN
+              </label>
+              <input
+                id="ship-word"
+                className="field name-word"
+                value={word}
+                maxLength={12}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setWord(event.target.value.replace(/-/g, "").slice(0, 12))}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  begin();
+                }}
+              />
+              <span className="name-dash" aria-hidden="true">
+                -
+              </span>
+              <div className="name-code-row">
+                  <input
+                    id="ship-code"
+                    className="field name-code"
+                    value={code}
+                    maxLength={3}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) =>
+                      setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3))
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      begin();
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-ghost name-roll"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      reroll();
+                    }}
+                  >
+                    Random
+                  </button>
+              </div>
+            </div>
             <button
               type="button"
               className="btn btn-primary play-btn"
