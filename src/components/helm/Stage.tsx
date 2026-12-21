@@ -16,6 +16,7 @@ const quat = new THREE.Quaternion();
 const flightLook = new THREE.Vector3();
 const flightUp = new THREE.Vector3();
 const smoothLook = new THREE.Vector3();
+const worldUp = new THREE.Vector3(0, 1, 0);
 const bombRed = new THREE.Color("#ff2a2a");
 const bombHot = new THREE.Color("#fff5f5");
 
