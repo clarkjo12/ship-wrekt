@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, Suspense, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { sea } from "@/game/sea";
+import { boot } from "@/game/boot";
 import { shot } from "@/game/sim";
 import { peers, sorties, stepPeers } from "@/game/peers";
 import { surfacePose } from "@/game/waves";
 import { buildCarrier } from "@/components/helm/parts";
 import { DeckJets, Phantom, RunwayLights, TowerLights } from "@/components/helm/phantom";
-import { HullBar, HullFire } from "@/components/helm/Stage";
+import { HullFire } from "@/components/helm/Stage";
 
 const tagAnchor = new THREE.Vector3();
 const nameNorth = new THREE.Vector3();
@@ -22,20 +24,11 @@ function seatName(tag: THREE.Sprite, camera: THREE.Camera, grow: number) {
   tag.position.copy(tagAnchor);
 }
 
-function repaintTag(tag: THREE.Sprite, name: string, _hull: string) {
+function repaintTag(tag: THREE.Sprite, name: string, ratio: number) {
   const canvas = tag.material.map?.image as HTMLCanvasElement | undefined;
   const context = canvas?.getContext("2d");
   if (!canvas || !context) return;
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = "rgba(7, 12, 16, 0.72)";
-  context.beginPath();
-  context.roundRect(36, 18, 440, 92, 28);
-  context.fill();
-  context.fillStyle = "#e7eef2";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.font = "600 54px Arial, sans-serif";
-  context.fillText(name, 256, 64);
+  paintNameCard(context, canvas.width, canvas.height, name, ratio, "rgba(7, 12, 16, 0.78)", "#e7eef2");
   if (tag.material.map) tag.material.map.needsUpdate = true;
 }
 
@@ -55,22 +48,39 @@ function repaintStern(material: THREE.MeshStandardMaterial, name: string, hull: 
   if (material.map) material.map.needsUpdate = true;
 }
 
+function paintNameCard(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  name: string,
+  ratio: number,
+  plate: string,
+  ink: string,
+) {
+  context.clearRect(0, 0, width, height);
+  context.font = "600 46px Arial, sans-serif";
+  const textW = context.measureText(name).width;
+  const plateW = Math.min(width - 16, textW + 52);
+  const plateX = (width - plateW) / 2;
+  const plateY = 8;
+  const plateH = 88;
+  context.fillStyle = plate;
+  context.beginPath();
+  context.roundRect(plateX, plateY, plateW, plateH, 18);
+  context.fill();
+  context.fillStyle = ink;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillText(name, width / 2, plateY + plateH / 2);
+}
+
 function nameSprite(name: string, _hull: string) {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
-  canvas.height = 128;
+  canvas.height = 176;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Canvas 2D unavailable");
-  context.clearRect(0, 0, 512, 128);
-  context.fillStyle = "rgba(7, 12, 16, 0.72)";
-  context.beginPath();
-  context.roundRect(36, 18, 440, 92, 28);
-  context.fill();
-  context.fillStyle = "#e7eef2";
-  context.textAlign = "center";
-  context.textBaseline = "middle";
-  context.font = "600 54px Arial, sans-serif";
-  context.fillText(name, 256, 64);
+  paintNameCard(context, 512, 176, name, 1, "rgba(7, 12, 16, 0.78)", "#e7eef2");
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.SpriteMaterial({
@@ -81,31 +91,36 @@ function nameSprite(name: string, _hull: string) {
     fog: false,
   });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(14, 3.5, 1);
+  sprite.scale.set(14, 4.8, 1);
   sprite.position.set(0, 12, 4);
   sprite.renderOrder = 20;
   return sprite;
 }
 
 export function Peers() {
-  const models = useMemo(
-    () =>
-      peers.map((peer) =>
-        buildCarrier({ hull: peer.hull, name: peer.name.toUpperCase(), stripe: peer.stripe }),
-      ),
-    [],
-  );
-  const tags = useMemo(
-    () => peers.map((peer) => nameSprite(peer.name, peer.hull)),
-    [],
-  );
+  const fleet = useRef<{
+    models: ReturnType<typeof buildCarrier>[];
+    tags: THREE.Sprite[];
+  } | null>(null);
+  const [fleetReady, setFleetReady] = useState(false);
   const propsA = useRef<Array<THREE.Group | null>>([]);
   const propsB = useRef<Array<THREE.Group | null>>([]);
   const rotors = useRef<Array<THREE.Group | null>>([]);
 
   useEffect(() => {
+    const models = peers.map((peer) =>
+      buildCarrier({ hull: peer.hull, name: peer.name.toUpperCase(), stripe: peer.stripe }),
+    );
+    const tags = peers.map((peer) => nameSprite(peer.name, peer.hull));
+    fleet.current = { models, tags };
+    boot.peers = true;
+    setFleetReady(true);
     return () => {
-      for (const model of models) {
+      boot.peers = false;
+      const built = fleet.current;
+      fleet.current = null;
+      if (!built) return;
+      for (const model of built.models) {
         model.hull.dispose();
         model.deck.dispose();
         model.stern.dispose();
@@ -117,12 +132,12 @@ export function Peers() {
         for (const texture of model.textures) texture.dispose();
         for (const material of Object.values(model.materials)) material.dispose();
       }
-      for (const tag of tags) {
+      for (const tag of built.tags) {
         tag.material.map?.dispose();
         tag.material.dispose();
       }
     };
-  }, [models, tags]);
+  }, []);
 
   useFrame((state, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -137,7 +152,25 @@ export function Peers() {
     rotors.current.forEach((group) => {
       if (group) group.rotation.y += dt * 12;
     });
+    if (sea.skybombs.length > 0) {
+      for (const peer of peers) peer.doomed = false;
+      for (const bomb of sea.skybombs) {
+        let near: (typeof peers)[number] | null = null;
+        let best = 200 * 200;
+        for (const peer of peers) {
+          const dx = bomb.x - peer.x;
+          const dz = bomb.z - peer.z;
+          const dist = dx * dx + dz * dz;
+          if (dist < best) {
+            best = dist;
+            near = peer;
+          }
+        }
+        if (near) near.doomed = true;
+      }
+    }
     const flying = shot.active;
+    const tags = fleet.current?.tags ?? [];
     for (const tag of tags) {
       const parent = tag.parent;
       const dist = parent
@@ -146,11 +179,13 @@ export function Peers() {
       const grow = flying
         ? THREE.MathUtils.clamp(dist / 36, 1.6, 22)
         : THREE.MathUtils.clamp(1 + Math.max(0, dist - 180) / 90, 1, 8);
-      tag.scale.set(14 * grow, 3.5 * grow, 1);
+      tag.scale.set(14 * grow, 4.8 * grow, 1);
       seatName(tag, state.camera, grow);
     }
   });
 
+  const models = fleetReady ? (fleet.current?.models ?? []) : [];
+  const tags = fleetReady ? (fleet.current?.tags ?? []) : [];
   return (
     <>
       {peers.map((peer, index) => {
@@ -208,7 +243,9 @@ function EnemyJets() {
           }}
           visible={false}
         >
-          <Phantom />
+          <Suspense fallback={null}>
+            <Phantom />
+          </Suspense>
         </group>
       ))}
     </>
@@ -247,13 +284,18 @@ function PeerHull({
     const peer = peers[index];
     const node = group.current;
     if (!peer || !node) return;
-    const label = `${peer.name}|${peer.hull}`;
-    if (tag && tag.userData.label !== label) {
-      tag.userData.label = label;
-      repaintTag(tag, peer.name, peer.hull);
+    const ratio = peer.maxHp > 0 ? peer.hp / peer.maxHp : 0;
+    const tagKey = `${peer.name}|name`;
+    if (tag && tag.userData.label !== tagKey) {
+      tag.userData.label = tagKey;
+      repaintTag(tag, peer.name, ratio);
+    }
+    const sternKey = `${peer.name}|${peer.hull}`;
+    if (mat.sternMat.userData.stern !== sternKey) {
+      mat.sternMat.userData.stern = sternKey;
       repaintStern(mat.sternMat, peer.name.toUpperCase(), peer.hull);
     }
-    node.visible = !peer.dormant || Boolean(peer.humanId);
+    node.visible = Boolean(peer.humanId) && peer.fromServer && (!peer.dormant || Boolean(peer.humanId));
     const time = state.clock.elapsedTime;
     const floated = surfacePose(peer.x, peer.z, peer.yaw, time);
     const age = peer.hp <= 0 ? peer.sunkAge : 0;
@@ -262,6 +304,7 @@ function PeerHull({
     node.rotation.order = "YXZ";
     node.position.set(peer.x, floated.y + 1.55 - sink, peer.z);
     node.rotation.set(floated.pitch, peer.yaw, floated.roll + list * 0.4);
+    if (tag) tag.visible = !peer.doomed;
   });
 
   return (
@@ -306,10 +349,6 @@ function PeerHull({
         </mesh>
       </group>
       {tag ? <primitive object={tag} /> : null}
-      <HullBar
-        y={6.2}
-        read={() => (peers[index].maxHp > 0 ? peers[index].hp / peers[index].maxHp : 0)}
-      />
       <HullFire
         read={() => {
           const peer = peers[index];

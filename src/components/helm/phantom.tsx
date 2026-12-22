@@ -1,4 +1,4 @@
-import { useMemo, useRef, type RefObject } from "react";
+import { Suspense, useMemo, useRef, type RefObject } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
@@ -242,7 +242,9 @@ function DeckSlot({
   });
   return (
     <group ref={ref} position={[spot[0], spot[1], spot[2]]}>
-      <Phantom />
+      <Suspense fallback={null}>
+        <Phantom />
+      </Suspense>
     </group>
   );
 }

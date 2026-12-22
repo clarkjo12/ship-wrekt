@@ -81,7 +81,8 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 20;
+  z-index: 30;
+  transform: translateZ(0);
 }
 
 .overlay .panel,
@@ -437,6 +438,48 @@ a.btn {
   margin-top: 20px;
 }
 
+.load-bar {
+  position: relative;
+  width: 100%;
+  margin-top: 20px;
+  min-height: 52px;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(255 255 255 / 8%);
+  border: 1px solid rgb(210 230 238 / 24%);
+}
+
+.load-fill {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left center;
+  background: var(--color-accent);
+}
+
+.load-label {
+  position: relative;
+  z-index: 1;
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: 0.03em;
+  color: var(--color-fg);
+}
+
+.load-label-ink {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-accent-fg);
+  clip-path: inset(0 100% 0 0);
+}
+
 .play-btn:disabled {
   opacity: 0.38;
   filter: saturate(0.2);
@@ -483,7 +526,7 @@ a.btn {
   position: absolute;
   top: 16px;
   right: 16px;
-  width: min(11rem, calc(100% - 32px));
+  width: min(13.5rem, calc(100% - 32px));
   margin: 0;
   padding: 10px 12px;
   list-style: none;
@@ -509,9 +552,14 @@ a.btn {
   color: var(--color-accent);
 }
 
+.board-kicker {
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
 .board-track {
   grid-column: 1 / -1;
-  height: 3px;
+  height: 5px;
   border-radius: 999px;
   background: color-mix(in oklab, var(--color-fg) 12%, transparent);
   overflow: hidden;
@@ -908,14 +956,23 @@ button.jet-timer {
 .helm canvas {
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   display: block;
   pointer-events: none;
+  background: #07141c;
 }
 
 .helm .hud {
-  width: min(16rem, calc(100% - 32px));
+  width: max-content;
+  min-width: 9.5rem;
+  max-width: calc(100% - 32px);
+}
+
+.hud-name {
+  font-size: 1.05rem;
+  letter-spacing: 0.12em;
 }
 
 .murk {
@@ -924,11 +981,22 @@ button.jet-timer {
 }
 
 .meter {
+  position: relative;
   margin-top: 12px;
-  height: 4px;
+  height: 5px;
   border-radius: 999px;
   background: color-mix(in oklab, var(--color-fg) 12%, transparent);
   overflow: hidden;
+}
+
+.meter::after {
+  content: "";
+  position: absolute;
+  left: 65%;
+  top: 0;
+  width: 2px;
+  height: 100%;
+  background: rgb(7 16 22 / 55%);
 }
 
 .meter-fill {
@@ -936,7 +1004,8 @@ button.jet-timer {
   height: 100%;
   width: 100%;
   transform-origin: left center;
-  background: var(--color-accent);
+  background: #e8eaed;
+  transition: transform 120ms linear;
 }
 
 .rudder {

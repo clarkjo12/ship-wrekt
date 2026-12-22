@@ -55,6 +55,7 @@ export function startEngine() {
     };
     timer = window.setInterval(tick, 120);
     ensureFalls();
+    ensureWhistle();
     document.addEventListener("visibilitychange", () => {
       if (!ctx) return;
       if (document.hidden) void ctx.suspend();
@@ -215,6 +216,58 @@ function ensureFalls() {
   hissFilter.connect(fallsHiss);
   fallsHiss.connect(ctx.destination);
   high.start();
+}
+
+let whistleGain: GainNode | null = null;
+let whistleOsc: OscillatorNode | null = null;
+let whistleHigh: OscillatorNode | null = null;
+let whistleFilter: BiquadFilterNode | null = null;
+
+function ensureWhistle() {
+  if (!ctx || whistleGain) return;
+  whistleOsc = ctx.createOscillator();
+  whistleOsc.type = "sine";
+  whistleOsc.frequency.value = 1500;
+  whistleHigh = ctx.createOscillator();
+  whistleHigh.type = "sine";
+  whistleHigh.frequency.value = 3040;
+  whistleFilter = ctx.createBiquadFilter();
+  whistleFilter.type = "bandpass";
+  whistleFilter.frequency.value = 1600;
+  whistleFilter.Q.value = 6;
+  const highGain = ctx.createGain();
+  highGain.gain.value = 0.22;
+  whistleGain = ctx.createGain();
+  whistleGain.gain.value = 0.0001;
+  whistleOsc.connect(whistleFilter);
+  whistleHigh.connect(highGain);
+  highGain.connect(whistleFilter);
+  whistleFilter.connect(whistleGain);
+  whistleGain.connect(ctx.destination);
+  whistleOsc.start();
+  whistleHigh.start();
+}
+
+/** Faint falling tone. Louder and a little brighter when the bomb is near. */
+export function mixWhistle(dist: number | null, progress: number, loud: number) {
+  if (!ctx) return;
+  ensureWhistle();
+  if (!whistleGain || !whistleOsc || !whistleHigh || !whistleFilter) return;
+  const now = ctx.currentTime;
+  if (dist == null || loud <= 0) {
+    whistleGain.gain.setTargetAtTime(0.0001, now, 0.12);
+    return;
+  }
+  const along = 1 - Math.min(1, Math.max(0, (dist - 28) / 920));
+  const shaped = Math.pow(along, 1.35);
+  const fall = 0.62 + 0.38 * Math.min(1, Math.max(0, progress));
+  const level = Math.max(0.0001, 0.016 * loud * (0.12 + 0.88 * shaped) * fall);
+  whistleGain.gain.setTargetAtTime(level, now, 0.06);
+  const pitch = 1720 - progress * 780 - (1 - shaped) * 160;
+  const tone = Math.max(380, pitch);
+  whistleOsc.frequency.setTargetAtTime(tone, now, 0.08);
+  whistleHigh.frequency.setTargetAtTime(tone * 2.02, now, 0.08);
+  whistleFilter.frequency.setTargetAtTime(tone, now, 0.08);
 }
 
 /** Quiet in the middle. A long rise toward the rim, then the peak on the drop until reset. */

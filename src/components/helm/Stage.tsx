@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useRef } from "react";
+import { Suspense, useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { BallCollider, CuboidCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { lobby } from "@/game/lobby";
 import { peers, watchedPeer } from "@/game/peers";
-import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune, blooms } from "@/game/sim";
+import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune, blooms, botTune } from "@/game/sim";
 import { skyAngle } from "@/game/sky";
 import { waveHeight } from "@/game/waves";
 import { Lamp, Phantom, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
 import { sea } from "@/game/sea";
+import { mixWhistle } from "@/game/audio";
+import { boot } from "@/game/boot";
 
 const eye = new THREE.Vector3();
 const aim = new THREE.Vector3();
@@ -329,29 +331,27 @@ function Clouds() {
 export function ChaseRig() {
   const { camera } = useThree();
   const armed = useRef(false);
+  const wasStarted = useRef(false);
   const boostCam = useRef(0);
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
     const want = ship.boosting ? 1 : 0;
     boostCam.current += (want - boostCam.current) * Math.min(1, dt * 2.4);
     const pull = boostCam.current;
+    boot.view = true;
     const watching = !ship.started
       ? peers.reduce<(typeof peers)[number] | null>((best, peer) => {
-          if (peer.dormant || peer.hp <= 0) return best;
-          if (!best || peer.hp > best.hp) return peer;
+          if (!peer.fromServer || peer.dormant || peer.hp <= 0) return best;
+          if (!best || peer.hp > best.hp) return best;
           return best;
         }, null)
       : lobby.seat === "queue"
         ? watchedPeer()
         : null;
-    const bomb = sea.skybombs[0];
+    if (!ship.started && !watching) return;
     let fov = 42;
     let flying = false;
-    if (bomb) {
-      eye.set(bomb.x + 64, Math.max(22, bomb.y * 0.55), bomb.z + 48);
-      aim.set(bomb.x, bomb.y, bomb.z);
-      fov = 50;
-    } else if (watching && "x" in watching) {
+    if (watching && "x" in watching) {
       const yaw = watching.yaw;
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
@@ -361,10 +361,7 @@ export function ChaseRig() {
       aim.set(watching.x + fx * 28, 3.2, watching.z + fz * 28);
       fov = ship.started ? 42 : 52;
     } else if (!ship.started) {
-      const t = performance.now() * 0.00008;
-      eye.set(Math.sin(t) * 220, 58, Math.cos(t) * 220);
-      aim.set(0, 2, 0);
-      fov = 54;
+      return;
     } else {
       quat.set(ship.qx, ship.qy, ship.qz, ship.qw);
       fov = ship.bridge ? 52 : 40;
@@ -413,7 +410,9 @@ export function ChaseRig() {
     const gap = camera.position.distanceTo(eye);
     const follow = flying ? 2.6 : 2.7;
     const lookRate = flying ? 4.8 : follow;
-    const snap = !armed.current || gap > 90;
+    const justStarted = ship.started && !wasStarted.current;
+    wasStarted.current = ship.started;
+    const snap = ship.started ? !armed.current || gap > 90 || justStarted : !armed.current;
     const blend = snap ? 1 : 1 - Math.exp(-follow * dt);
     const lookBlend = snap ? 1 : 1 - Math.exp(-lookRate * dt);
     camera.position.lerp(eye, blend);
@@ -498,7 +497,9 @@ export function Flyer() {
   });
   return (
     <group ref={ref} visible={false}>
-      <Phantom />
+      <Suspense fallback={null}>
+        <Phantom />
+      </Suspense>
       <BoostFlame />
     </group>
   );
@@ -834,59 +835,12 @@ function RemoteOrdnance() {
   );
 }
 
-function pixelBombTexture() {
-  if (typeof document === "undefined") return null;
-  const canvas = document.createElement("canvas");
-  canvas.width = 16;
-  canvas.height = 16;
-  const pen = canvas.getContext("2d");
-  if (!pen) return null;
-  pen.imageSmoothingEnabled = false;
-  const dot = (x: number, y: number, color: string) => {
-    pen.fillStyle = color;
-    pen.fillRect(x, y, 1, 1);
-  };
-  const body = [
-    "......1111......",
-    ".....111111.....",
-    ".....111111.....",
-    "......1111..2...",
-    ".....11111122...",
-    "....11111111....",
-    "...1111111111...",
-    "...1111111111...",
-    "...1111111111...",
-    "...1111111111...",
-    "....11111111....",
-    ".....111111.....",
-    "......1111......",
-    "................",
-    "................",
-    "................",
-  ];
-  body.forEach((row, y) => {
-    [...row].forEach((cell, x) => {
-      if (cell === "1") dot(x, y, "#14181c");
-      if (cell === "2") dot(x, y, "#ff5a1f");
-    });
-  });
-  dot(6, 6, "#f4f7fb");
-  dot(7, 6, "#f4f7fb");
-  dot(6, 7, "#9aa3ad");
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
-}
-
 function SkyBombs() {
-  const texture = useMemo(() => pixelBombTexture(), []);
-  const refs = useRef<Array<THREE.Sprite | null>>([]);
+  const refs = useRef<Array<THREE.Group | null>>([]);
   useFrame(({ camera: view }) => {
     const list = sea.skybombs;
+    let nearest = -1;
+    let nearestProgress = 0;
     for (let index = 0; index < refs.current.length; index++) {
       const node = refs.current[index];
       if (!node) continue;
@@ -894,27 +848,80 @@ function SkyBombs() {
       node.visible = Boolean(bomb);
       if (!bomb) continue;
       node.position.set(bomb.x, bomb.y, bomb.z);
-      const dist = Math.max(30, view.position.distanceTo(node.position));
-      const size = Math.max(36, dist * 0.28);
-      node.scale.set(size, size, 1);
+      const raw = view.position.distanceTo(node.position);
+      const dist = Math.max(40, raw);
+      const size = Math.min(3.4, Math.max(1, dist / 300)) * botTune.bomb;
+      node.scale.setScalar(size);
+      const span = Math.max(40, botTune.height - 6);
+      const progress = 1 - Math.min(1, Math.max(0, (bomb.y - 6) / span));
+      if (nearest < 0 || raw < nearest) {
+        nearest = raw;
+        nearestProgress = progress;
+      }
     }
+    mixWhistle(nearest < 0 ? null : nearest, nearestProgress, botTune.whistle);
   });
+  const hull = "#141a1f";
+  const plate = "#242c33";
   return (
     <>
       {[0, 1, 2].map((index) => (
-        <sprite
+        <group
           key={`skybomb-${index}`}
           ref={(node) => {
             refs.current[index] = node;
           }}
           visible={false}
         >
-          {texture ? (
-            <spriteMaterial map={texture} transparent depthWrite={false} depthTest={false} toneMapped={false} />
-          ) : (
-            <spriteMaterial color="#ff5a1f" />
-          )}
-        </sprite>
+          <mesh scale={[1, 1.32, 1]}>
+            <sphereGeometry args={[6.4, 22, 16]} />
+            <meshStandardMaterial color={hull} metalness={0.62} roughness={0.38} fog={false} />
+          </mesh>
+          <mesh position={[0, -7.6, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <cylinderGeometry args={[1.25, 1.7, 0.55, 16]} />
+            <meshStandardMaterial color={plate} metalness={0.5} roughness={0.45} fog={false} />
+          </mesh>
+          {(
+            [
+              [2.2, 1.4, 1.6],
+              [-1.8, 0.2, 2.4],
+              [0.4, -2.2, -2.2],
+              [-2.4, 2.6, -0.6],
+            ] as const
+          ).map(([x, y, z]) => (
+            <mesh key={`${x}-${y}`} position={[x, y, z]} rotation={[0.2, 0.4, 0.1]}>
+              <boxGeometry args={[1.5, 0.16, 0.7]} />
+              <meshStandardMaterial color={plate} metalness={0.5} roughness={0.45} fog={false} />
+            </mesh>
+          ))}
+          <group position={[0, 8.8, 0]}>
+            <mesh position={[0, 0, 3.5]}>
+              <boxGeometry args={[8.6, 4.4, 0.38]} />
+              <meshStandardMaterial color={hull} metalness={0.55} roughness={0.42} fog={false} />
+            </mesh>
+            <mesh position={[0, 0, -3.5]}>
+              <boxGeometry args={[8.6, 4.4, 0.38]} />
+              <meshStandardMaterial color={hull} metalness={0.55} roughness={0.42} fog={false} />
+            </mesh>
+            <mesh position={[3.5, 0, 0]}>
+              <boxGeometry args={[0.38, 4.4, 8.6]} />
+              <meshStandardMaterial color={hull} metalness={0.55} roughness={0.42} fog={false} />
+            </mesh>
+            <mesh position={[-3.5, 0, 0]}>
+              <boxGeometry args={[0.38, 4.4, 8.6]} />
+              <meshStandardMaterial color={hull} metalness={0.55} roughness={0.42} fog={false} />
+            </mesh>
+          </group>
+          <group position={[0, -8.35, 0]}>
+            <mesh>
+              <sphereGeometry args={[0.48, 10, 8]} />
+              <meshBasicMaterial color="#ff2a2a" fog={false} toneMapped={false} />
+            </mesh>
+            <sprite scale={[2.1, 2.1, 1]}>
+              <spriteMaterial color="#ff2a2a" transparent opacity={0.92} depthWrite={false} depthTest={false} fog={false} toneMapped={false} />
+            </sprite>
+          </group>
+        </group>
       ))}
     </>
   );
@@ -922,7 +929,7 @@ function SkyBombs() {
 
 function MushroomClouds() {
   const refs = useRef<Array<THREE.Group | null>>([]);
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     const dt = Math.min(delta, 0.05);
     for (const bloom of blooms) bloom.age += dt;
     for (let index = blooms.length - 1; index >= 0; index--) {
@@ -936,6 +943,8 @@ function MushroomClouds() {
       node.visible = Boolean(bloom);
       if (!bloom) continue;
       node.position.set(bloom.x, 0, bloom.z);
+      const dist = Math.max(1, camera.position.distanceTo(node.position));
+      node.scale.setScalar(Math.min(7, Math.max(1, dist / 260)));
       const t = bloom.age;
       const flash = node.children[0] as THREE.Mesh;
       const stem = node.children[1] as THREE.Mesh;
@@ -971,21 +980,21 @@ function MushroomClouds() {
           }}
           visible={false}
         >
-          <mesh>
+          <mesh renderOrder={12}>
             <sphereGeometry args={[1, 16, 12]} />
-            <meshBasicMaterial color="#fff6d8" transparent opacity={0} depthWrite={false} toneMapped={false} />
+            <meshBasicMaterial color="#fff6d8" transparent opacity={0} depthWrite={false} fog={false} toneMapped={false} />
           </mesh>
-          <mesh>
+          <mesh renderOrder={12}>
             <cylinderGeometry args={[2.4, 4.2, 1, 16]} />
-            <meshBasicMaterial color="#f7f1e4" transparent opacity={0.9} depthWrite={false} toneMapped={false} />
+            <meshBasicMaterial color="#f7f1e4" transparent opacity={0.9} depthWrite={false} fog={false} toneMapped={false} />
           </mesh>
-          <mesh>
+          <mesh renderOrder={12}>
             <sphereGeometry args={[1, 18, 12]} />
-            <meshBasicMaterial color="#ff9a3c" transparent opacity={0.88} depthWrite={false} toneMapped={false} />
+            <meshBasicMaterial color="#ff9a3c" transparent opacity={0.88} depthWrite={false} fog={false} toneMapped={false} />
           </mesh>
-          <mesh rotation-x={-Math.PI / 2}>
+          <mesh renderOrder={12} rotation-x={-Math.PI / 2}>
             <ringGeometry args={[0.85, 1.2, 32]} />
-            <meshBasicMaterial color="#fff1c4" transparent opacity={0.55} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+            <meshBasicMaterial color="#fff1c4" transparent opacity={0.55} depthWrite={false} fog={false} side={THREE.DoubleSide} toneMapped={false} />
           </mesh>
         </group>
       ))}

@@ -285,6 +285,7 @@ export const planeNotes: PlaneNote[] = [];
 let killSerial = 1;
 
 export function notePlaneDown(killer: string, victim: string, line?: string) {
+  if (!ship.started) return;
   planeNotes.unshift({
     id: killSerial++,
     killer,
@@ -328,6 +329,11 @@ function postKill(victim: string, book: Credit[], blow = "") {
 }
 
 export function stepKills(dt: number) {
+  if (!ship.started) {
+    planeNotes.length = 0;
+    killNotes.length = 0;
+    return;
+  }
   for (let index = killNotes.length - 1; index >= 0; index--) {
     const note = killNotes[index];
     if (!note) continue;
@@ -639,11 +645,19 @@ export function spawnMushroom(x: number, z: number) {
 }
 
 export const botTune = {
-  drive: 1,
-  aim: 1,
-  nerve: 1,
+  ships: 5,
+  jets: 5,
   fall: 3.4,
+  height: 640,
+  whistle: 1,
+  bomb: 1,
 };
+
+/** 5 is the current fight. 1 is soft, 10 is sharp. */
+export function botLevel(level: number) {
+  const n = Math.max(1, Math.min(10, level));
+  return 0.4 + ((n - 1) / 9) * 1.35;
+}
 
 let atomQueued = false;
 
@@ -655,6 +669,23 @@ export function takeAtom() {
   const queued = atomQueued;
   atomQueued = false;
   return queued;
+}
+
+const jetCrashes: string[] = [];
+const jetCrashSeen = new Set<string>();
+
+/** One hull strike per pair, forwarded with the next sea input. */
+export function reportJetCrash(byId: string, victimId: string) {
+  if (!byId || !victimId) return;
+  const key = `${byId}>${victimId}`;
+  if (jetCrashSeen.has(key)) return;
+  jetCrashSeen.add(key);
+  jetCrashes.push(key);
+  if (typeof window !== "undefined") window.setTimeout(() => jetCrashSeen.delete(key), 1200);
+}
+
+export function takeJetCrash() {
+  return jetCrashes.shift() || "";
 }
 
 export function spawnMote(
@@ -792,6 +823,11 @@ export function clearFlight() {
 declare global {
   interface Window {
     __ready?: boolean;
+    __bootAt?: number;
+    __loadLead?: number;
+    __bootOwned?: boolean;
+    __word?: string;
+    __code?: string;
     __controlsTest?: {
       getYaw: () => number;
       getSpeed: () => number;

@@ -23,18 +23,24 @@ export default function HelmScene() {
         outputColorSpace: THREE.SRGBColorSpace,
         powerPreference: "high-performance",
       }}
+      onCreated={({ gl }) => {
+        gl.setClearColor("#2f6f92", 1);
+        gl.domElement.style.background = "#07141c";
+      }}
     >
+      <color attach="background" args={["#2f6f92"]} />
+      <fog attach="fog" args={["#7eb0c4", 420, 1600]} />
+      <ChaseRig />
+      <Ocean />
       <Suspense fallback={null}>
-        <color attach="background" args={["#2f6f92"]} />
-        <fog attach="fog" args={["#7eb0c4", 420, 1600]} />
-        <ChaseRig />
-        <Peers />
         <Physics gravity={[0, -9.81, 0]} timeStep={1 / 60}>
           <PerfProbe />
-        <Ocean />
           <Seascape />
           <Ship />
         </Physics>
+      </Suspense>
+      <Suspense fallback={null}>
+        <Peers />
       </Suspense>
     </Canvas>
   );

@@ -66,6 +66,7 @@ const ledger = openLedger();
 let tick = 0;
 let nextBot = 1;
 let bombFall = 3.4;
+let bombHeight = 640;
 let botDrive = 1;
 let botAim = 1;
 let botNerve = 1;
@@ -137,11 +138,29 @@ function debutSpot() {
   if (bots.length === 0) return null;
   let target = bots[0];
   for (const bot of bots) if (bot.hp > target.hp) target = bot;
-  const ang = Math.atan2(target.z, target.x) + 0.85;
-  const dist = 160;
-  const x = target.x + Math.cos(ang) * dist;
-  const z = target.z + Math.sin(ang) * dist;
-  return { x, z, yaw: Math.atan2(-(target.x - x), -(target.z - z)) };
+  const others = living("").filter((ship) => ship !== target);
+  const dist = 560;
+  const limit = WORLD_R - 90;
+  let best = null;
+  let bestGap = -1;
+  for (let i = 0; i < 48; i++) {
+    const ang = (i / 48) * Math.PI * 2;
+    let x = target.x + Math.cos(ang) * dist;
+    let z = target.z + Math.sin(ang) * dist;
+    const radius = Math.hypot(x, z);
+    if (radius > limit) {
+      x *= limit / radius;
+      z *= limit / radius;
+    }
+    let gap = Math.hypot(target.x - x, target.z - z);
+    for (const other of others) gap = Math.min(gap, Math.hypot(other.x - x, other.z - z));
+    if (gap > bestGap) {
+      bestGap = gap;
+      best = { x, z };
+    }
+  }
+  const spot = best ?? { x: target.x + dist, z: target.z };
+  return { x: spot.x, z: spot.z, yaw: Math.atan2(-(target.x - spot.x), -(target.z - spot.z)) };
 }
 
 function makeShip(id, name, bot) {
@@ -175,6 +194,7 @@ function makeShip(id, name, bot) {
     calm: CALM,
     credited: false,
     kills: 0,
+    score: 0,
   };
 }
 
@@ -253,7 +273,7 @@ function beginClear(ship) {
   ship.speed = 0;
   ship.wantBoost = false;
   ship.boost = false;
-  skybombs.push({ x: ship.x, z: ship.z, y: 92, y0: 92, y1: 6, age: 0, fall: bombFall, target: ship.id });
+  skybombs.push({ x: ship.x, z: ship.z, y: bombHeight, y0: bombHeight, y1: 6, age: 0, fall: bombFall, target: ship.id });
 }
 
 function stepSkybombs(dt) {
@@ -442,6 +462,7 @@ function stepShips(dt) {
       ship.throttle = 0;
       continue;
     }
+    ship.score += dt;
     if (!ship.bot) stepBoost(ship, dt, ship.wantBoost);
     const target = ship.boost ? 28 : ship.throttle * 16;
     ship.speed += (target - ship.speed) * Math.min(1, dt * 0.9);
@@ -476,6 +497,19 @@ function parkQuiet(now) {
   }
 }
 
+const jetCrashAt = new Map();
+
+function awardJetCrash(byId, victimId, rounds) {
+  const victim = ships.get(victimId);
+  if (!victim || victim.hp <= 0) return;
+  const key = `${byId}>${victimId}`;
+  const now = Date.now();
+  if (now - (jetCrashAt.get(key) || 0) < 900) return;
+  jetCrashAt.set(key, now);
+  const hits = Number.isFinite(rounds) ? rounds : 5;
+  hurt(victim, hits * GUN_DAMAGE, byId, "crash", "crash");
+}
+
 function stepCrashes(now) {
   for (const human of humans) {
     const jet = human.jet;
@@ -486,8 +520,7 @@ function stepCrashes(now) {
       for (const ship of ships.values()) {
         if (ship.hp <= 0) continue;
         if (!hitsHull(ship, prev.x, prev.y, prev.z, jet.x, jet.y, jet.z)) continue;
-        const rounds = Number.isFinite(human.crashRounds) ? human.crashRounds : 5;
-        hurt(ship, rounds * GUN_DAMAGE, human.id, "crash", "crash");
+        awardJetCrash(human.id, ship.id, human.crashRounds);
         human.jetCrash = true;
         break;
       }
@@ -798,6 +831,7 @@ function snapshot(human, events = []) {
       hp: Math.max(0, ship.hp),
       speed: ship.speed,
       kills: ship.kills,
+      score: ship.score || 0,
     })),
     torpedoes: torpedoes.map((fish) => ({
       x: fish.x,
@@ -916,9 +950,16 @@ function attach(socket) {
         if (typeof msg.bombFall === "number" && Number.isFinite(msg.bombFall)) {
           bombFall = Math.max(0.6, Math.min(12, msg.bombFall));
         }
+        if (typeof msg.bombHeight === "number" && Number.isFinite(msg.bombHeight)) {
+          bombHeight = Math.max(80, Math.min(1400, msg.bombHeight));
+        }
         if (typeof msg.botDrive === "number" && Number.isFinite(msg.botDrive)) botDrive = Math.max(0.35, Math.min(2, msg.botDrive));
         if (typeof msg.botAim === "number" && Number.isFinite(msg.botAim)) botAim = Math.max(0.25, Math.min(2.5, msg.botAim));
         if (typeof msg.botNerve === "number" && Number.isFinite(msg.botNerve)) botNerve = Math.max(0.35, Math.min(2.5, msg.botNerve));
+        if (typeof msg.jetCrash === "string" && msg.jetCrash.includes(">")) {
+          const [byId, victimId] = msg.jetCrash.split(">");
+          if (byId && victimId) awardJetCrash(byId, victimId, human.crashRounds);
+        }
         const atomDown = Boolean(msg.atom) && !human.atomEdge;
         human.atomEdge = Boolean(msg.atom);
         if (atomDown) dropAtom();

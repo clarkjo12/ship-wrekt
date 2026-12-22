@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Compass } from "lucide-react";
 import { startEngine } from "@/game/audio";
 import { skyHold } from "@/game/sky";
 import { glow } from "@/game/glow";
-import { acknowledgeHeld, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
+import { acknowledgeHeld, bindInput, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
 import { installCrashLog, perf, perfLines } from "@/game/perf";
 import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, botTune, killNotes, planeNotes, requestAtom, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
 import { connectSea, deploySea, sea } from "@/game/sea";
+import { bootPercent } from "@/game/boot";
 import { Online } from "@/components/Online";
 import { lobby } from "@/game/lobby";
-import { peers, sorties } from "@/game/peers";
+import { peers, sorties, markDoomed } from "@/game/peers";
 import logo from "@/assets/ship-wrekt-logo.png";
 
 type Snap = {
   knots: number;
+  boosting: boolean;
   heading: number;
   throttle: number;
   rudder: number;
@@ -79,12 +81,14 @@ type Snap = {
     hp: number;
     maxHp: number;
     kills: number;
+    score: number;
   }>;
 };
 
 function readSnap(): Snap {
   return {
     knots: ship.knots,
+    boosting: ship.boosting,
     heading: ship.heading,
     throttle: ship.throttle,
     rudder: ship.rudder,
@@ -145,7 +149,7 @@ function readSnap(): Snap {
     watching: lobby.players[lobby.watch]?.name ?? "",
     seats: lobby.players.map((player) => player.name),
     others: peers
-      .filter((peer) => peer.humanId || !peer.dormant)
+      .filter((peer) => (peer.humanId || !peer.dormant) && !peer.doomed)
       .map((peer) => {
       const dx = peer.x - ship.x;
       const dz = peer.z - ship.z;
@@ -160,6 +164,7 @@ function readSnap(): Snap {
         hp: peer.hp,
         maxHp: peer.maxHp,
         kills: peer.kills,
+        score: peer.score,
       };
     }),
   };
@@ -371,11 +376,20 @@ function LightMenu() {
 
 function BotMenu() {
   const [, bump] = useState(0);
-  const rows: Array<{ label: string; key: keyof typeof botTune; min: number; max: number; step: number }> = [
-    { label: "Aggression", key: "nerve", min: 0.35, max: 2.5, step: 0.05 },
-    { label: "Drive", key: "drive", min: 0.35, max: 2, step: 0.05 },
-    { label: "Aim", key: "aim", min: 0.25, max: 2.5, step: 0.05 },
-    { label: "Bomb fall", key: "fall", min: 0.6, max: 12, step: 0.1 },
+  const rows: Array<{
+    label: string;
+    key: keyof typeof botTune;
+    min: number;
+    max: number;
+    step: number;
+    text?: (value: number) => string;
+  }> = [
+    { label: "Bot ships", key: "ships", min: 1, max: 10, step: 1, text: (value) => `${Math.round(value)}` },
+    { label: "Bot jets", key: "jets", min: 1, max: 10, step: 1, text: (value) => `${Math.round(value)}` },
+    { label: "Bomb fall", key: "fall", min: 0.6, max: 12, step: 0.1, text: (value) => `${value.toFixed(1)}s` },
+    { label: "Drop height", key: "height", min: 80, max: 1400, step: 10, text: (value) => `${Math.round(value)}` },
+    { label: "Whistle", key: "whistle", min: 0, max: 2.5, step: 0.05 },
+    { label: "Bomb size", key: "bomb", min: 0.4, max: 4, step: 0.05, text: (value) => `${value.toFixed(2)}x` },
   ];
   return (
     <aside className="debug-card">
@@ -383,7 +397,7 @@ function BotMenu() {
       {rows.map((row) => (
         <label key={row.key} className="debug-row">
           <span>{row.label}</span>
-          <span>{botTune[row.key].toFixed(2)}</span>
+          <span>{row.text ? row.text(botTune[row.key]) : botTune[row.key].toFixed(2)}</span>
           <input
             type="range"
             min={row.min}
@@ -426,25 +440,35 @@ function signParts(full: string, hull: string) {
   return { word, code };
 }
 
-export function Overlay() {
+export function Overlay({ onReady }: { onReady?: () => void }) {
   const [started, setStarted] = useState(() => ship.started);
   const [best, setBest] = useState(0);
-  const [word, setWord] = useState("");
-  const [code, setCode] = useState("");
-  const [named, setNamed] = useState(false);
-  const [sceneReady, setSceneReady] = useState(false);
+  const [word, setWord] = useState(() => (typeof window === "undefined" ? "" : (window.__word ?? "")));
+  const [code, setCode] = useState(() => (typeof window === "undefined" ? "" : (window.__code ?? "")));
+  const [named, setNamed] = useState(() => typeof window !== "undefined" && Boolean(window.__word || window.__code));
+  const [load, setLoad] = useState(() =>
+    typeof window === "undefined" ? 0 : Math.round(window.__loadLead ?? 0),
+  );
   const [snap, setSnap] = useState<Snap>(() => readSnap());
   const [debug, setDebug] = useState(false);
   const [stats, setStats] = useState(false);
   const [lights, setLights] = useState(false);
   const [bots, setBots] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const armed = named && sceneReady;
+  const armed = named && load >= 100;
   const armedRef = useRef(false);
+  const onReadyRef = useRef(onReady);
   armedRef.current = armed;
+  onReadyRef.current = onReady;
+
+  useEffect(() => bindInput(), []);
 
   useEffect(() => {
     const rolled = adoptPlayerSign();
+    if (window.__word || window.__code) {
+      setNamed(true);
+      return;
+    }
     const parts = signParts(rolled.name, rolled.hull);
     setWord(parts.word);
     setCode(parts.code);
@@ -460,18 +484,41 @@ export function Overlay() {
     return () => window.clearInterval(id);
   }, []);
 
-  useEffect(() => {
-    if (window.__ready) {
-      setSceneReady(true);
-      return;
+  useLayoutEffect(() => {
+    window.__bootOwned = true;
+    const typing = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
+    onReadyRef.current?.();
+    if (typing === "ship-word" || typing === "ship-code") {
+      requestAnimationFrame(() => {
+        const field = document.getElementById(typing);
+        if (field instanceof HTMLElement) field.focus();
+      });
     }
-    const sync = () => setSceneReady(true);
-    window.addEventListener("keel-ready", sync);
-    const backup = window.setTimeout(() => setSceneReady(true), 800);
-    return () => {
-      window.removeEventListener("keel-ready", sync);
-      window.clearTimeout(backup);
+    const startedAt = window.__bootAt ?? performance.now();
+    let slowFrom: number | null = null;
+    let raf = 0;
+    const tick = () => {
+      const now = performance.now();
+      const elapsed = now - startedAt;
+      const real = bootPercent();
+      let shown: number;
+      if (real >= 100) {
+        shown = 100;
+      } else if (elapsed < 900) {
+        shown = (elapsed / 900) * 25;
+      } else if (elapsed < 3900 && real < 75) {
+        shown = 25 + ((elapsed - 900) / 3000) * 50;
+      } else {
+        if (slowFrom == null) slowFrom = elapsed < 3900 ? now : startedAt + 3900;
+        const slow = Math.min(1, (now - slowFrom) / 6000);
+        shown = 75 + slow * 20;
+      }
+      const next = Math.round(shown);
+      setLoad((prev) => (prev === next ? prev : next));
+      raf = requestAnimationFrame(tick);
     };
+    tick();
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   useEffect(() => {
@@ -531,6 +578,9 @@ export function Overlay() {
     const mark = code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "100";
     ship.name = `${call}-${mark}`;
     ship.hull = mark;
+    markDoomed();
+    setDropping(true);
+    setSnap(readSnap());
     const placed = deploySea(ship.name);
     ship.pendingDrop = !placed;
     ship.started = true;
@@ -554,6 +604,18 @@ export function Overlay() {
   };
 
   useEffect(() => {
+    const wake = () => {
+      try {
+        startEngine();
+      } catch {
+        /* sound is optional */
+      }
+    };
+    window.addEventListener("pointerdown", wake);
+    return () => window.removeEventListener("pointerdown", wake);
+  }, []);
+
+  useEffect(() => {
     if (started) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || ship.started) return;
@@ -563,11 +625,6 @@ export function Overlay() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [started, word, code]);
-
-  const heading = String(Math.round(snap.heading)).padStart(3, "0");
-  const knots = `${snap.knots < 0 ? "−" : ""}${Math.abs(snap.knots).toFixed(1)}`;
-  const order =
-    snap.throttle > 0.08 ? "Ahead" : snap.throttle < -0.08 ? "Astern" : "Stop";
 
   return (
     <div className="overlay">
@@ -623,6 +680,7 @@ export function Overlay() {
                 maxLength={12}
                 autoComplete="off"
                 spellCheck={false}
+                suppressHydrationWarning
                 onChange={(event) => setWord(event.target.value.replace(/-/g, "").slice(0, 12))}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter") return;
@@ -641,6 +699,7 @@ export function Overlay() {
                   maxLength={3}
                   autoComplete="off"
                   spellCheck={false}
+                  suppressHydrationWarning
                   onChange={(event) =>
                     setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3))
                   }
@@ -665,21 +724,34 @@ export function Overlay() {
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary play-btn"
-              disabled={!armed}
-              onPointerDown={(event) => {
-                event.stopPropagation();
-                begin();
-              }}
-              onClick={(event) => {
-                event.preventDefault();
-                begin();
-              }}
-            >
-              Deploy carrier
-            </button>
+            {armed ? (
+              <button
+                type="button"
+                className="btn btn-primary play-btn"
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  begin();
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  begin();
+                }}
+              >
+                Deploy carrier
+              </button>
+            ) : (
+              <div className="load-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={load}>
+                <span className="load-fill" suppressHydrationWarning style={{ transform: `scaleX(${load / 100})` }} />
+                <span className="load-label" suppressHydrationWarning>Loading.. {load}%</span>
+                <span
+                  className="load-label load-label-ink"
+                  suppressHydrationWarning
+                  style={{ clipPath: `inset(0 ${100 - load}% 0 0)` }}
+                >
+                  Loading.. {load}%
+                </span>
+              </div>
+            )}
             <p className="legend legend-inline">
               W = Ahead · S = Astern · A = Left · D = Right · J = Anti-Air · K = Mine · L = Boost · I = Torpedo or jet brake · Space = Launch
             </p>
@@ -715,17 +787,21 @@ export function Overlay() {
               {snap.flying ? "Aloft" : snap.name}
             </p>
             <p className="readout">
-              {snap.flying ? Math.ceil(snap.left).toString() : knots}
+              {snap.flying ? Math.ceil(snap.left).toString() : `${snap.knots < 0 ? "−" : ""}${Math.abs(snap.knots).toFixed(1)}`}
             </p>
-            <p className="unit">{snap.flying ? "seconds left" : `knots · ${order}`}</p>
+            <p className="unit">
+              {snap.flying
+                ? "seconds left"
+                : `knots · ${snap.throttle > 0.08 ? "Ahead" : snap.throttle < -0.08 ? "Astern" : "Stop"}`}
+            </p>
             <p className="meta">
               {snap.flying
                 ? `Jet ${Math.max(0, snap.jet)} · Space returns`
                 : snap.launch > 0.05
                   ? `Launch ${snap.launch.toFixed(1)}s`
                   : snap.mine > 0.05
-                    ? `Mine ${snap.mine.toFixed(1)}s · HDG ${heading}`
-                    : `Mine ready · HDG ${heading}`}
+                    ? `Mine ${snap.mine.toFixed(1)}s · HDG ${String(Math.round(snap.heading)).padStart(3, "0")}`
+                    : `Mine ready · HDG ${String(Math.round(snap.heading)).padStart(3, "0")}`}
             </p>
             <div className="hull" aria-label="Hull">
               <span
@@ -736,48 +812,47 @@ export function Overlay() {
                 }}
               />
             </div>
-            <div className="meter" aria-hidden="true">
+            <div className="meter" aria-label="Speed">
               <span
                 className="meter-fill"
-                style={{ transform: `scaleX(${Math.max(0.04, Math.abs(snap.throttle))})` }}
+                style={{ transform: `scaleX(${Math.min(1, Math.abs(snap.knots) / ((16 / 0.65) * 1.94384))})` }}
               />
             </div>
             <div className="rudder" aria-hidden="true">
-              <span
-                className="needle"
-                style={{ transform: `rotate(${(-snap.rudder * 34).toFixed(1)}deg)` }}
-              />
+              <span className="needle" style={{ transform: `rotate(${(-snap.rudder * 34).toFixed(1)}deg)` }} />
             </div>
           </div>
-          <aside className="board" aria-label="Other carriers">
-            <p className="kicker">On the sea</p>
+          <aside className="board" aria-label="Out on sea">
+            <p className="kicker board-kicker">
+              <span>Out on sea</span>
+              <span>Score</span>
+            </p>
             <ul>
-              <li className="board-you">
-                <span>{snap.name}</span>
-                <span>{snap.killCount} kills</span>
-                <span className="board-track" aria-hidden="true">
-                  <span
-                    style={{
-                      transform: `scaleX(${Math.max(0.04, snap.hp / Math.max(1, snap.maxHp))})`,
-                      background: hullColor(snap.hp / Math.max(1, snap.maxHp)),
-                    }}
-                  />
-                </span>
-              </li>
-              {snap.others.map((peer) => (
-                <li key={peer.id}>
-                  <span>{peer.name}</span>
-                  <span>{peer.hp <= 0 ? "sunk" : `${peer.kills} kills`}</span>
-                  <span className="board-track" aria-hidden="true">
-                    <span
-                      style={{
-                        transform: `scaleX(${Math.max(0.04, peer.hp / Math.max(1, peer.maxHp))})`,
-                        background: hullColor(peer.hp / Math.max(1, peer.maxHp)),
-                      }}
-                    />
-                  </span>
-                </li>
-              ))}
+              {[
+                { id: "you", name: snap.name, score: snap.killCount, hull: snap.hp / Math.max(1, snap.maxHp), you: true },
+                ...snap.others.map((peer) => ({
+                  id: peer.id,
+                  name: peer.name,
+                  score: peer.kills,
+                  hull: peer.hp / Math.max(1, peer.maxHp),
+                  you: false,
+                })),
+              ]
+                .sort((a, b) => b.score - a.score)
+                .map((row) => (
+                  <li key={row.id} className={row.you ? "board-you" : undefined}>
+                    <span>{row.name}</span>
+                    <span>{Math.floor(row.score)}</span>
+                    <span className="board-track" aria-hidden="true">
+                      <span
+                        style={{
+                          transform: `scaleX(${Math.max(0, Math.min(1, row.hull))})`,
+                          background: hullColor(row.hull),
+                        }}
+                      />
+                    </span>
+                  </li>
+                ))}
             </ul>
             <div className="radar" aria-hidden="true">
               <span className="blip blip-you" />

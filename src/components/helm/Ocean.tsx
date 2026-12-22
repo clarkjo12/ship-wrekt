@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { WORLD_R, run, ship, shot } from "@/game/sim";
+import { boot } from "@/game/boot";
 import { peers } from "@/game/peers";
 import { waveHeight } from "@/game/waves";
 
@@ -562,6 +563,9 @@ function Wakes() {
 
 export function Ocean() {
   const { camera } = useThree();
+  useLayoutEffect(() => {
+    boot.ocean = true;
+  }, []);
   const material = useMemo(
     () =>
       new THREE.ShaderMaterial({

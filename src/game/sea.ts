@@ -2,7 +2,7 @@ import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, splashes, tune, wreck, dropRaft, botTune, takeAtom } from "@/game/sim";
+import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, splashes, tune, wreck, dropRaft, botTune, botLevel, takeAtom, takeJetCrash } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -14,6 +14,7 @@ export type SeaShip = {
   hp: number;
   speed: number;
   kills?: number;
+  score?: number;
 };
 
 export type SeaOrdnance = {
@@ -96,6 +97,7 @@ function showShips(list: SeaShip[]) {
     const hp = holdHp(item.id, item.hp, item.x, item.z);
     peer.hp = hp;
     if (peer.humanId !== item.id) {
+      peer.doomed = false;
       peer.sunkAge = 0;
       peer.x = item.x;
       peer.z = item.z;
@@ -104,6 +106,7 @@ function showShips(list: SeaShip[]) {
     peer.name = item.name;
     peer.maxHp = 540;
     peer.kills = item.kills ?? peer.kills ?? 0;
+    peer.score = item.score ?? peer.score ?? 0;
     const flown = sea.jets.find((jet) => jet.id === item.id);
     pushPose(item.id, {
       name: item.name,
@@ -314,6 +317,7 @@ function paintHp(reported: number, x = 0, z = 0) {
 
 const seenFeed = new Set<number>();
 const seenShare = new Set<number>();
+let feedCaughtUp = false;
 
 export function noteLocal(kind: string, fields: Record<string, string | number>) {
   const parts = [`tick=${sea.tick}`, "local", kind];
@@ -326,7 +330,7 @@ function hitLine(item: SeaEvent) {
   if (item.kind === "crash") {
     const by = item.byName || "A jet";
     const name = item.name || "a carrier";
-    return by === name ? `${by} crashed into their own deck` : `${by} flew into ${name}`;
+    return by === name ? `${by}'s jet crashed into their own deck` : `${by}'s jet flew into ${name}`;
   }
   const weapon =
     item.kind === "bomb-hit" ? "a bomb" : item.cause === "mine" ? "a mine" : item.cause === "torpedo" ? "a torpedo" : "";
@@ -377,6 +381,16 @@ function alreadySunk(name: string) {
 
 function rememberFeed(items: Array<{ id: number; killer: string; victim: string }> | undefined) {
   if (!items) return;
+  if (!ship.started || !feedCaughtUp) {
+    for (const item of items) seenFeed.add(item.id);
+    if (ship.started) feedCaughtUp = true;
+    while (seenFeed.size > 40) {
+      const first = seenFeed.values().next().value;
+      if (first === undefined) break;
+      seenFeed.delete(first);
+    }
+    return;
+  }
   for (const item of items) {
     if (seenFeed.has(item.id)) continue;
     seenFeed.add(item.id);
@@ -486,10 +500,12 @@ function sendInput(ws: WebSocket, forced = false) {
       torpedo: controls?.torpedoHeld ?? false,
       crashRounds: tune.crashRounds,
       bombFall: botTune.fall,
-      botDrive: botTune.drive,
-      botAim: botTune.aim,
-      botNerve: botTune.nerve,
+      bombHeight: botTune.height,
+      botDrive: botLevel(botTune.ships),
+      botAim: botLevel(botTune.ships),
+      botNerve: botLevel(botTune.ships),
       atom: takeAtom(),
+      jetCrash: takeJetCrash(),
       heal: healQueue.shift() || "",
       plane,
     }),

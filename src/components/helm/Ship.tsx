@@ -36,6 +36,7 @@ import {
   launchTorpedo,
   mines,
   notePlaneDown,
+  reportJetCrash,
   rafts,
   resetRun,
   rounds,
@@ -59,7 +60,7 @@ import { surfacePose, waveHeight, waveVelocityY } from "@/game/waves";
 import { CARRIER_BOXES, buildCarrier, jetTouchesCarrier } from "@/components/helm/parts";
 import { DeckJets, Lamp, RunwayLights, TowerLights, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
-import { HullBar, HullFire } from "@/components/helm/Stage";
+import { HullFire } from "@/components/helm/Stage";
 
 const BUOY_POINTS: ReadonlyArray<readonly [number, number, number]> = [
   [0, -1.9, -11],
@@ -313,7 +314,7 @@ function strikeHull(time: number, dt: number) {
       ship.rz,
     )
   ) {
-    return ship.name;
+    return lobby.selfId;
   }
   for (const peer of peers) {
     if (peer.hp <= 0) continue;
@@ -340,7 +341,7 @@ function strikeHull(time: number, dt: number) {
         peer.rz,
       )
     ) {
-      return peer.name;
+      return peer.humanId;
     }
   }
   return "";
@@ -642,13 +643,21 @@ const impulse = { x: 0, y: 0, z: 0 };
 const at = { x: 0, y: 0, z: 0 };
 const torque = { x: 0, y: 0, z: 0 };
 
-function paintTag(canvas: HTMLCanvasElement, name: string) {
+function paintTag(canvas: HTMLCanvasElement, name: string, ratio: number) {
   const context = canvas.getContext("2d");
   if (!context) return;
-  context.clearRect(0, 0, 512, 128);
-  context.fillStyle = "rgba(18, 72, 46, 0.88)";
+  const width = canvas.width;
+  const height = canvas.height;
+  context.clearRect(0, 0, width, height);
+  context.font = "600 46px Arial, sans-serif";
+  const textW = context.measureText(name).width;
+  const plateW = Math.min(width - 16, textW + 52);
+  const plateX = (width - plateW) / 2;
+  const plateY = 8;
+  const plateH = 88;
   context.beginPath();
-  context.roundRect(36, 18, 440, 92, 28);
+  context.roundRect(plateX, plateY, plateW, plateH, 18);
+  context.fillStyle = "rgba(18, 72, 46, 0.9)";
   context.fill();
   context.strokeStyle = "#7dffb2";
   context.lineWidth = 6;
@@ -656,8 +665,7 @@ function paintTag(canvas: HTMLCanvasElement, name: string) {
   context.fillStyle = "#e9fff2";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.font = "600 54px Arial, sans-serif";
-  context.fillText(name, 256, 64);
+  context.fillText(name, width / 2, plateY + plateH / 2);
 }
 
 const tagAnchor = new THREE.Vector3();
@@ -680,8 +688,8 @@ function seatName(tag: THREE.Sprite, camera: THREE.Camera, grow: number) {
 function ownTag() {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
-  canvas.height = 128;
-  paintTag(canvas, ship.name);
+  canvas.height = 176;
+  paintTag(canvas, ship.name, ship.maxHp > 0 ? ship.hp / ship.maxHp : 1);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.SpriteMaterial({
@@ -692,7 +700,7 @@ function ownTag() {
     fog: false,
   });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(14, 3.5, 1);
+  sprite.scale.set(14, 4.8, 1);
   sprite.position.set(0, 12, 4);
   sprite.renderOrder = 20;
   sprite.visible = false;
@@ -715,15 +723,17 @@ function OwnTag() {
     };
   }, [tag]);
   useFrame(({ camera }) => {
+    const ratio = ship.maxHp > 0 ? ship.hp / ship.maxHp : 0;
     const painted = tag.userData.painted as string;
-    if (painted !== ship.name && tag.material.map?.image instanceof HTMLCanvasElement) {
-      paintTag(tag.material.map.image, ship.name);
+    const next = `${ship.name}|name`;
+    if (painted !== next && tag.material.map?.image instanceof HTMLCanvasElement) {
+      paintTag(tag.material.map.image, ship.name, ratio);
       tag.material.map.needsUpdate = true;
-      tag.userData.painted = ship.name;
+      tag.userData.painted = next;
     }
     tag.visible = shot.active;
     if (!shot.active) {
-      tag.scale.set(14, 3.5, 1);
+      tag.scale.set(14, 4.8, 1);
       tag.position.y = 12;
       return;
     }
@@ -732,7 +742,7 @@ function OwnTag() {
       ? camera.position.distanceTo(home.getWorldPosition(tagAnchor))
       : camera.position.distanceTo(tag.getWorldPosition(tagAnchor));
     const grow = THREE.MathUtils.clamp(dist / 36, 1.6, 22);
-    tag.scale.set(14 * grow, 3.5 * grow, 1);
+    tag.scale.set(14 * grow, 4.8 * grow, 1);
     seatName(tag, camera, grow);
   });
   return <primitive object={tag} />;
@@ -1126,12 +1136,13 @@ export function Ship() {
           spawnMote(splashes, shot.x, shot.y, shot.z, 3, 2, -2, 1);
           spawnMote(splashes, shot.x, shot.y, shot.z, -3, 3, 2, 1);
           playBomb();
-          notePlaneDown("Falls", ship.name, `${ship.name} flew into the falls`);
+          notePlaneDown(ship.name, ship.name, `${ship.name}'s jet flew into the falls`);
           clearFlight();
         } else if (struck) {
           spawnMote(splashes, shot.x, shot.y, shot.z, 0, 3, 0, 1.1);
           spawnMote(splashes, shot.x, shot.y, shot.z, 2, 1, -2, 0.8);
           playBomb();
+          reportJetCrash(lobby.selfId, struck);
           clearFlight();
         } else if (shot.y < water + 1.15) {
           shot.y = water + 1.15;
@@ -1347,8 +1358,9 @@ export function Ship() {
     ship.ry = right.y;
     ship.rz = right.z;
     ship.yaw = Math.atan2(-forward.x, -forward.z);
-    ship.speed = fwdSpeed;
-    ship.knots = fwdSpeed * 1.94384;
+    const pace = posing && smooth ? smooth.speed : fwdSpeed;
+    ship.speed = pace;
+    ship.knots = pace * 1.94384;
     ship.heading = (THREE.MathUtils.radToDeg(-ship.yaw) + 360) % 360;
     if (ship.started && !run.falling && !run.over) {
       resolveRams(time, dt);
@@ -1457,7 +1469,6 @@ export function Ship() {
           <meshStandardMaterial color="#e7eef2" emissive="#e7eef2" emissiveIntensity={0.84} />
         </mesh>
       </group>
-      <HullBar read={() => (ship.maxHp > 0 ? ship.hp / ship.maxHp : 0)} />
       <OwnTag />
       <HullFire
         read={() => {

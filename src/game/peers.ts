@@ -1,7 +1,7 @@
 import { lobby } from "@/game/lobby";
 import { playFire, playMine, playTorpedo } from "@/game/audio";
-import { WORLD_R, bombs, claimSign, flightScale, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
-import { jetTouchesCarrier } from "@/components/helm/parts";
+import { WORLD_R, bombs, botTune, botLevel, claimSign, flightScale, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, reportJetCrash, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
+import { jetTouchesCarrier } from "@/game/carrier-hit";
 import { waveHeight } from "@/game/waves";
 
 export type RemoteCarrier = {
@@ -26,6 +26,7 @@ export type RemoteCarrier = {
   hp: number;
   maxHp: number;
   kills: number;
+  score: number;
   sunkAge: number;
   launchIn: number;
   torpedoWait: number;
@@ -38,6 +39,8 @@ export type RemoteCarrier = {
   bot: boolean;
   /** Hidden until a third human takes this hull. */
   dormant: boolean;
+  /** Name card hides the moment this hull is the deploy target. */
+  doomed: boolean;
 };
 
 export type Sortie = {
@@ -88,6 +91,7 @@ export const peers: RemoteCarrier[] = [
     hp: 540,
     maxHp: 540,
     kills: 0,
+    score: 0,
     sunkAge: 0,
     launchIn: 5,
     torpedoWait: 4,
@@ -96,6 +100,7 @@ export const peers: RemoteCarrier[] = [
     fromServer: false,
     bot: true,
     dormant: false,
+    doomed: false,
   },
   {
     id: "p-saltline",
@@ -119,6 +124,7 @@ export const peers: RemoteCarrier[] = [
     hp: 540,
     maxHp: 540,
     kills: 0,
+    score: 0,
     sunkAge: 0,
     launchIn: 8,
     torpedoWait: 7,
@@ -127,6 +133,7 @@ export const peers: RemoteCarrier[] = [
     fromServer: false,
     bot: true,
     dormant: false,
+    doomed: false,
   },
   {
     id: "p-keel",
@@ -150,6 +157,7 @@ export const peers: RemoteCarrier[] = [
     hp: 540,
     maxHp: 540,
     kills: 0,
+    score: 0,
     sunkAge: 0,
     launchIn: 9,
     torpedoWait: 6,
@@ -158,8 +166,18 @@ export const peers: RemoteCarrier[] = [
     fromServer: false,
     bot: true,
     dormant: false,
+    doomed: false,
   },
 ];
+
+export function markDoomed() {
+  let best: RemoteCarrier | null = null;
+  for (const peer of peers) {
+    if (peer.dormant || peer.hp <= 0) continue;
+    if (!best || peer.hp > best.hp) best = peer;
+  }
+  if (best) best.doomed = true;
+}
 
 export const sorties: Sortie[] = peers.map((peer) => ({
   id: peer.id,
@@ -256,11 +274,11 @@ function sortieStrike(sortie: Sortie, dt: number, time: number, ownerId: string)
       rx,
       rz,
     );
-  if (hit(ship.x, ship.y, ship.z, ship.fx, ship.fz, ship.rx, ship.rz)) return ship.name;
+  if (hit(ship.x, ship.y, ship.z, ship.fx, ship.fz, ship.rx, ship.rz)) return lobby.selfId;
   for (const other of peers) {
     if (other.hp <= 0 || other.id === ownerId) continue;
     const deck = waveHeight(other.x, other.z, time) + 1.55;
-    if (hit(other.x, deck, other.z, other.fx, other.fz, other.rx, other.rz)) return other.name;
+    if (hit(other.x, deck, other.z, other.fx, other.fz, other.rx, other.rz)) return other.humanId;
   }
   return "";
 }
@@ -307,12 +325,13 @@ function stepSorties(dt: number, time: number) {
     const dy = ty - sortie.y;
     const dz = tz - sortie.z;
     const horiz = Math.hypot(dx, dz) || 1;
+    const j = botLevel(botTune.jets);
     const wantYaw = Math.atan2(-dx, -dz);
     const turn = wrap(wantYaw - sortie.yaw);
     const wantPitch = Math.atan2(dy, horiz);
     const pitchErr = Math.atan2(Math.sin(wantPitch - sortie.pitch), Math.cos(wantPitch - sortie.pitch));
-    const pitchStick = Math.max(-0.65, Math.min(0.65, pitchErr / 0.7));
-    const yawStick = Math.max(-0.7, Math.min(0.7, turn / 0.9));
+    const pitchStick = Math.max(-0.65, Math.min(0.65, (pitchErr / 0.7) * j));
+    const yawStick = Math.max(-0.7, Math.min(0.7, (turn / 0.9) * j));
     const pitching = Math.abs(pitchStick) > 0.08 || Math.abs(yawStick) > 0.08;
     if (pitching) sortie.turnHold = Math.min(1, sortie.turnHold + dt / tune.holdIn);
     else sortie.turnHold = Math.max(0, sortie.turnHold - dt / 0.14);
@@ -329,14 +348,14 @@ function stepSorties(dt: number, time: number) {
     sortie.nx = -Math.sin(sortie.yaw) * cp;
     sortie.ny = Math.sin(sortie.pitch);
     sortie.nz = -Math.cos(sortie.yaw) * cp;
-    const pace = turnPace(sortie.yawRate, sortie.pitchRate);
+    const pace = turnPace(sortie.yawRate, sortie.pitchRate) * (0.82 + 0.18 * j);
     sortie.x += sortie.nx * pace * dt;
     sortie.y += sortie.ny * pace * dt;
     sortie.z += sortie.nz * pace * dt;
     if (Math.hypot(sortie.x, sortie.z) > WORLD_R - 6 && sortie.y < 40) {
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 0, 4, 0, 1.2);
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 3, 2, -2, 0.9);
-      notePlaneDown("Falls", peer.name, `${peer.name} flew into the falls`);
+      notePlaneDown(peer.name, peer.name, `${peer.name}'s jet flew into the falls`);
       sortie.live = false;
       peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;
@@ -344,7 +363,7 @@ function stepSorties(dt: number, time: number) {
     const struck = sortieStrike(sortie, dt, time, peer.id);
     if (struck && sortie.y < 22) {
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 0, 3, 0, 1);
-      notePlaneDown(peer.name, struck, `${peer.name} flew into ${struck}`);
+      reportJetCrash(peer.humanId, struck);
       sortie.live = false;
       peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;
@@ -368,9 +387,10 @@ function stepSorties(dt: number, time: number) {
     sortie.gunWait -= dt;
     const span = Math.hypot(dx, dy, dz) || 1;
     const align = (dx * sortie.nx + dy * sortie.ny + dz * sortie.nz) / span;
-    const onGun = horiz < 72 && align > 0.97;
+    const need = Math.min(0.995, Math.max(0.9, 0.97 + (1 - j) * 0.06));
+    const onGun = horiz < 48 + 24 * j && align > need;
     if (onGun && sortie.gunWait <= 0) {
-      sortie.gunWait = tune.gunInterval * 1.8;
+      sortie.gunWait = (tune.gunInterval * 1.8) / Math.max(0.45, j);
       spawnMote(
         rounds,
         sortie.x + sortie.nx * 3,
@@ -386,7 +406,7 @@ function stepSorties(dt: number, time: number) {
       );
     }
     sortie.bombWait -= dt;
-    if (sortie.bombWait <= 0 && horiz < 18 && sortie.y > ty + 8) {
+    if (sortie.bombWait <= 0 && horiz < 10 + 8 * j && sortie.y > ty + 8) {
       sortie.bombWait = tune.bombWait * 1.6;
       spawnMote(
         bombs,
