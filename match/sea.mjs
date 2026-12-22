@@ -29,16 +29,16 @@ const BOMB_DAMAGE = 184;
 const BOMB_WAIT = 2.5;
 const JET_MAX = 150;
 const BOXES = [
-  [-5.1, 5.1, -0.12, 0.16, -15.85, 16.15],
-  [-3.3, 3.3, -2.66, -0.1, -12.4, 13.8],
-  [2.8, 4.9, 0.14, 2.3, 1.7, 9.1],
-  [3.0, 4.7, 1.97, 3.13, 4.1, 8.3],
-  [3.17, 4.53, 3.0, 3.7, 5.35, 7.75],
-  [3.82, 3.98, 3.25, 5.85, 6.62, 6.78],
-  [2.8, 5.0, 5.67, 5.76, 6.66, 6.74],
-  [3.03, 3.87, 4.86, 5.7, 4.93, 5.77],
-  [3.46, 3.58, 5.1, 6.35, 5.29, 5.41],
-  [4.66, 4.74, 2.48, 3.83, 4.88, 5.93],
+  [-4.18, 4.18, -0.09, 0.13, -12.97, 13.27],
+  [-2.71, 2.71, -2.43, -0.33, -10.04, 11.44],
+  [2.99, 4.71, 0.33, 2.11, 2.37, 8.43],
+  [3.15, 4.55, 2.07, 3.03, 4.48, 7.92],
+  [3.29, 4.41, 3.06, 3.64, 5.57, 7.53],
+  [3.83, 3.97, 3.48, 5.62, 6.63, 6.77],
+  [3, 4.8, 5.68, 5.75, 6.67, 6.73],
+  [3.11, 3.79, 4.94, 5.62, 5.01, 5.69],
+  [3.47, 3.57, 5.21, 6.24, 5.3, 5.4],
+  [4.67, 4.73, 2.6, 3.71, 4.97, 5.84],
 ];
 const SPAWN_RIM = WORLD_R - 320;
 const CALM = 14;
@@ -138,7 +138,7 @@ function makeShip(id, name, bot) {
     x,
     z,
     yaw: Math.atan2(x, z),
-    speed: 8,
+    speed: 0,
     hp: MAX_HP,
     maxHp: MAX_HP,
     throttle: 0,
@@ -369,6 +369,41 @@ function stepShips(dt) {
   shoveBots();
 }
 
+function parkQuiet(now) {
+  for (const human of humans) {
+    if (human.heard && now - human.heard < 700) continue;
+    const ship = ships.get(human.id);
+    if (!ship || ship.bot) continue;
+    ship.throttle = 0;
+    ship.steer = 0;
+    ship.wantBoost = false;
+    if (human.jet) {
+      human.jet.gun = false;
+      human.jet.bomb = false;
+    }
+  }
+}
+
+function stepCrashes(now) {
+  for (const human of humans) {
+    const jet = human.jet;
+    if (!jet) continue;
+    const prev = human.jetPrev || jet;
+    const armed = human.jetSince && now - human.jetSince >= 750;
+    if (armed && !human.jetCrash) {
+      for (const ship of ships.values()) {
+        if (ship.hp <= 0) continue;
+        if (!hitsHull(ship, prev.x, prev.y, prev.z, jet.x, jet.y, jet.z)) continue;
+        const rounds = Number.isFinite(human.crashRounds) ? human.crashRounds : 5;
+        hurt(ship, rounds * GUN_DAMAGE, human.id, "crash", "crash");
+        human.jetCrash = true;
+        break;
+      }
+    }
+    human.jetPrev = { x: jet.x, y: jet.y, z: jet.z };
+  }
+}
+
 function hitsHull(ship, x0, y0, z0, x1, y1, z1) {
   const { fx, fz } = yawVec(ship.yaw);
   const rx = -fz;
@@ -452,6 +487,8 @@ function takePlane(human, ship, reported) {
   if (reported == null) {
     human.jet = null;
     human.jetNote = "";
+    human.jetSince = 0;
+    human.jetCrash = false;
     return;
   }
   const reject = (cause) => {
@@ -473,6 +510,8 @@ function takePlane(human, ship, reported) {
     }
     human.jet = { ...reported, at: now };
     human.jetNote = "";
+    human.jetSince = now;
+    human.jetCrash = false;
     ledger.note(tick, "jet-accept", { ship: ship.id, x: reported.x, y: reported.y, z: reported.z });
     return;
   }
@@ -701,8 +740,10 @@ setInterval(() => {
   while (acc >= TICK) {
     tick += 1;
     stepBots(TICK);
+    parkQuiet(Date.now());
     stepShips(TICK);
     stepPlanes(TICK);
+    stepCrashes(Date.now());
     stepWeapons(TICK);
     reap();
     acc -= TICK;
@@ -716,7 +757,7 @@ function send(socket, obj) {
 
 function attach(socket) {
   const id = `p-${Math.random().toString(36).slice(2, 10)}`;
-  const human = { id, name: "Carrier", seat: "queue", ahead: 0, mineEdge: false, torpedoEdge: false, jet: null, jetNote: "" };
+  const human = { id, name: "Carrier", seat: "queue", ahead: 0, mineEdge: false, torpedoEdge: false, jet: null, jetNote: "", heard: 0, crashRounds: 5, jetSince: 0, jetCrash: false, jetPrev: null };
   humans.push(human);
   sockets.set(id, socket);
   assignSeats();
@@ -730,6 +771,10 @@ function attach(socket) {
         if (ship) ship.name = human.name;
       }
       if (msg.t === "in") {
+        human.heard = Date.now();
+        if (typeof msg.crashRounds === "number" && Number.isFinite(msg.crashRounds)) {
+          human.crashRounds = Math.max(0, Math.min(20, Math.round(msg.crashRounds)));
+        }
         const mineDown = Boolean(msg.mine) && !human.mineEdge;
         const torpedoDown = Boolean(msg.torpedo) && !human.torpedoEdge;
         human.mineEdge = Boolean(msg.mine);

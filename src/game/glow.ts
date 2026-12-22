@@ -1,11 +1,11 @@
-/** Debug brightness. 1 is the current look. Not saved. */
+/** Debug brightness. 1.5 is the lit look. Not saved. */
 export const glow = {
-  jet: 1,
-  flame: 1,
-  mine: 1,
-  bomb: 1,
-  boat: 1,
-  chute: 1,
-  raft: 1,
-  tower: 1,
+  jet: 1.5,
+  flame: 1.5,
+  mine: 1.5,
+  bomb: 1.5,
+  boat: 1.5,
+  chute: 1.5,
+  raft: 1.5,
+  tower: 1.5,
 };

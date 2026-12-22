@@ -486,105 +486,6 @@ export function Flyer() {
   );
 }
 
-function paintTorpedo(canvas: HTMLCanvasElement) {
-  const context = canvas.getContext("2d");
-  if (!context) return;
-  context.clearRect(0, 0, canvas.width, canvas.height);
-  context.fillStyle = "#ff3a2a";
-  context.strokeStyle = "#1a0908";
-  context.lineWidth = 14;
-  context.lineJoin = "round";
-  context.beginPath();
-  context.moveTo(96, 96);
-  context.lineTo(330, 96);
-  context.quadraticCurveTo(430, 96, 456, 128);
-  context.quadraticCurveTo(430, 160, 330, 160);
-  context.lineTo(96, 160);
-  context.closePath();
-  context.fill();
-  context.stroke();
-  context.beginPath();
-  context.moveTo(150, 96);
-  context.lineTo(78, 36);
-  context.lineTo(188, 96);
-  context.closePath();
-  context.fill();
-  context.stroke();
-  context.beginPath();
-  context.moveTo(150, 160);
-  context.lineTo(78, 220);
-  context.lineTo(188, 160);
-  context.closePath();
-  context.fill();
-  context.stroke();
-  context.beginPath();
-  context.ellipse(58, 128, 18, 46, 0, 0, Math.PI * 2);
-  context.fill();
-  context.stroke();
-}
-
-function TorpedoMarks() {
-  const marks = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 256;
-    paintTorpedo(canvas);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    return torpedoes.map(() => {
-      const material = new THREE.SpriteMaterial({
-        map: texture,
-        transparent: true,
-        depthWrite: false,
-        depthTest: false,
-        fog: false,
-      });
-      const sprite = new THREE.Sprite(material);
-      sprite.renderOrder = 18;
-      sprite.visible = false;
-      return sprite;
-    });
-  }, []);
-  const right = useMemo(() => new THREE.Vector3(), []);
-  const up = useMemo(() => new THREE.Vector3(), []);
-  const dir = useMemo(() => new THREE.Vector3(), []);
-  useEffect(() => {
-    return () => {
-      const texture = marks[0]?.material.map;
-      texture?.dispose();
-      for (const sprite of marks) sprite.material.dispose();
-    };
-  }, [marks]);
-  useFrame(({ camera }) => {
-    right.setFromMatrixColumn(camera.matrixWorld, 0);
-    up.setFromMatrixColumn(camera.matrixWorld, 1);
-    torpedoes.forEach((fish, index) => {
-      const sprite = marks[index];
-      if (!sprite) return;
-      sprite.visible = fish.live;
-      if (!fish.live) return;
-      const own = fish.owner === ship.name;
-      const dist = Math.hypot(camera.position.x - fish.x, camera.position.y - fish.y, camera.position.z - fish.z);
-      const grow = own ? THREE.MathUtils.clamp(dist / 48, 1, 5) : 1;
-      const hot = own ? THREE.MathUtils.clamp((dist - 40) / 240, 0, 1) : 0;
-      sprite.scale.set(8 * grow, 4 * grow, 1);
-      sprite.position.set(fish.x, fish.y + 2.6 + grow * 0.85, fish.z);
-      dir.set(fish.vx, 0, fish.vz);
-      if (dir.lengthSq() > 0.001) dir.normalize();
-      sprite.material.rotation = Math.atan2(dir.dot(up), dir.dot(right));
-      sprite.material.opacity = own ? 0.7 + hot * 0.3 : 0.78;
-      sprite.material.color.set(own ? (hot > 0.45 ? "#ffb090" : "#ff4a38") : "#c43a2c");
-    });
-  });
-  return (
-    <>
-      {marks.map((sprite, index) => (
-        <primitive key={`torpedo-mark-${index}`} object={sprite} />
-      ))}
-    </>
-  );
-}
-
 function Ordnance() {
   const roundRefs = useRef<Array<THREE.Group | null>>([]);
   const bombRefs = useRef<Array<THREE.Group | null>>([]);
@@ -865,43 +766,10 @@ export function HullBar({ read, y = 6.6 }: { read: () => number; y?: number }) {
 function RemoteOrdnance() {
   const torps = useRef<Array<THREE.Mesh | null>>([]);
   const mines = useRef<Array<THREE.Mesh | null>>([]);
-  const right = useMemo(() => new THREE.Vector3(), []);
-  const up = useMemo(() => new THREE.Vector3(), []);
-  const dir = useMemo(() => new THREE.Vector3(), []);
-  const marks = useMemo(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 512;
-    canvas.height = 256;
-    paintTorpedo(canvas);
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    return Array.from({ length: 8 }, () => {
-      const material = new THREE.SpriteMaterial({
-        map: texture,
-        transparent: true,
-        depthWrite: false,
-        depthTest: false,
-        fog: false,
-      });
-      const sprite = new THREE.Sprite(material);
-      sprite.renderOrder = 18;
-      sprite.visible = false;
-      return sprite;
-    });
-  }, []);
-  useEffect(() => {
-    return () => {
-      const texture = marks[0]?.material.map;
-      texture?.dispose();
-      for (const sprite of marks) sprite.material.dispose();
-    };
-  }, [marks]);
-  useFrame(({ clock, camera }) => {
+  useFrame(({ clock }) => {
     const time = clock.elapsedTime;
     const fish = (sea.ordnance.torpedoes || []).filter((item) => item.owner !== sea.id);
     const drops = (sea.ordnance.mines || []).filter((item) => item.owner !== sea.id);
-    right.setFromMatrixColumn(camera.matrixWorld, 0);
-    up.setFromMatrixColumn(camera.matrixWorld, 1);
     torps.current.forEach((mesh, index) => {
       if (!mesh) return;
       const item = fish[index];
@@ -909,18 +777,6 @@ function RemoteOrdnance() {
       if (!item) return;
       mesh.position.set(item.x, 0.7, item.z);
       mesh.lookAt(item.x + item.fx, 0.7, item.z + item.fz);
-    });
-    marks.forEach((sprite, index) => {
-      const item = fish[index];
-      sprite.visible = Boolean(item);
-      if (!item) return;
-      sprite.position.set(item.x, 3.4, item.z);
-      sprite.scale.set(8, 4, 1);
-      dir.set(item.fx, 0, item.fz);
-      if (dir.lengthSq() > 0.001) dir.normalize();
-      sprite.material.rotation = Math.atan2(dir.dot(up), dir.dot(right));
-      sprite.material.opacity = 0.9;
-      sprite.material.color.set("#ff4a38");
     });
     mines.current.forEach((mesh, index) => {
       if (!mesh) return;
@@ -943,9 +799,6 @@ function RemoteOrdnance() {
           <boxGeometry args={[0.55, 0.42, 4.8]} />
           <meshBasicMaterial color="#c4553a" toneMapped={false} />
         </mesh>
-      ))}
-      {marks.map((sprite, index) => (
-        <primitive key={`remote-torp-mark-${index}`} object={sprite} />
       ))}
       {Array.from({ length: 12 }, (_, index) => (
         <mesh
@@ -979,7 +832,6 @@ export function Seascape() {
       <Flyer />
       <Ordnance />
       <RemoteOrdnance />
-      <TorpedoMarks />
     </>
   );
 }

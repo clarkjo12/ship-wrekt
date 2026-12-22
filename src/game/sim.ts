@@ -511,6 +511,8 @@ const TUNE_DEFAULTS = {
   levelWait: 2.2,
   levelRate: 0.1,
   flight: FLIGHT_LIMIT,
+  brake: 1.5,
+  crashRounds: 5,
   gunInterval: JET_GUN_INTERVAL,
   gunDamage: JET_GUN_DAMAGE,
   gunLife: 2.35,
@@ -590,6 +592,8 @@ export const shot = {
   nz: -1,
   gunWait: 0,
   bombWait: 0,
+  brakeLeft: 0,
+  brakeWait: 0,
   returnHold: 0,
   burst: 0,
   hp: JET_HP,
@@ -757,6 +761,7 @@ export function clearFlight() {
   shot.left = 0;
   shot.gunWait = 0;
   shot.bombWait = 0;
+  shot.brakeLeft = 0;
   shot.returnHold = 0;
   shot.burst = 0;
   shot.yawRate = 0;

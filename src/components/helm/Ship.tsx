@@ -80,7 +80,7 @@ const floatEuler = new THREE.Euler(0, 0, 0, "YXZ");
 
 function aimNose() {
   const boost = 1 + (tune.boost - 1) * shot.boostMix;
-  const pace = turnPace(shot.yawRate, shot.pitchRate, boost);
+  const pace = turnPace(shot.yawRate, shot.pitchRate, boost) * (shot.brakeLeft > 0 ? 0.5 : 1);
   const cp = Math.cos(shot.pitch);
   shot.nx = -Math.sin(shot.yaw) * cp;
   shot.ny = Math.sin(shot.pitch);
@@ -661,6 +661,21 @@ function paintTag(canvas: HTMLCanvasElement, name: string) {
 }
 
 const tagAnchor = new THREE.Vector3();
+const nameNorth = new THREE.Vector3();
+
+function seatName(tag: THREE.Sprite, camera: THREE.Camera, grow: number) {
+  const parent = tag.parent;
+  tag.center.set(0.5, 0);
+  if (!parent) {
+    tag.position.set(0, 12 + grow * 2, 0);
+    return;
+  }
+  parent.getWorldPosition(tagAnchor);
+  nameNorth.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  tagAnchor.addScaledVector(nameNorth, 14 + grow * 2.4);
+  parent.worldToLocal(tagAnchor);
+  tag.position.copy(tagAnchor);
+}
 
 function ownTag() {
   const canvas = document.createElement("canvas");
@@ -712,10 +727,13 @@ function OwnTag() {
       tag.position.y = 12;
       return;
     }
-    tag.getWorldPosition(tagAnchor);
-    const grow = THREE.MathUtils.clamp(camera.position.distanceTo(tagAnchor) / 36, 1.6, 22);
+    const home = tag.parent;
+    const dist = home
+      ? camera.position.distanceTo(home.getWorldPosition(tagAnchor))
+      : camera.position.distanceTo(tag.getWorldPosition(tagAnchor));
+    const grow = THREE.MathUtils.clamp(dist / 36, 1.6, 22);
     tag.scale.set(14 * grow, 3.5 * grow, 1);
-    tag.position.y = 12 + (grow - 1) * 2.2;
+    seatName(tag, camera, grow);
   });
   return <primitive object={tag} />;
 }
@@ -1050,6 +1068,12 @@ export function Ship() {
         shot.left = Math.max(0, tune.flight - shot.age);
         shot.gunWait = Math.max(0, shot.gunWait - dt);
         shot.bombWait = Math.max(0, shot.bombWait - dt);
+        shot.brakeLeft = Math.max(0, shot.brakeLeft - dt);
+        shot.brakeWait = Math.max(0, shot.brakeWait - dt);
+        if (edges.brake && shot.brakeWait <= 0 && shot.brakeLeft <= 0) {
+          shot.brakeLeft = tune.brake;
+          shot.brakeWait = TORPEDO_RELOAD;
+        }
         const pitchInput = shot.age < 0.35 ? Math.max(0, controls.planePitch) : controls.planePitch;
         const deflected = Math.hypot(pitchInput, controls.planeYaw) > 0.05;
         if (deflected) shot.turnHold = Math.min(1, shot.turnHold + dt / tune.holdIn);
@@ -1797,7 +1821,7 @@ function ChuteField() {
       if (lines) lines.visible = open;
       const mark = node.children[3];
       if (mark) mark.position.y = open ? 1.35 : 0.62;
-      fadeNight(node, time, glow.chute, 1.15);
+      fadeNight(node, time, glow.chute, 1.15, 1);
     });
   });
   return (
@@ -1833,7 +1857,7 @@ function ChuteField() {
             <boxGeometry args={[0.18, 0.22, 0.14]} />
             <meshStandardMaterial color="#1c2428" />
           </mesh>
-          <Lamp position={[0, 1.35, 0]} color="#2ee06a" size={0.055} />
+          <Lamp position={[0, 1.35, 0]} color="#2ee06a" size={0.16} />
         </group>
       ))}
     </>

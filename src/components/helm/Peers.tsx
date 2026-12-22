@@ -9,6 +9,18 @@ import { DeckJets, Phantom, RunwayLights, TowerLights } from "@/components/helm/
 import { HullBar, HullFire } from "@/components/helm/Stage";
 
 const tagAnchor = new THREE.Vector3();
+const nameNorth = new THREE.Vector3();
+
+function seatName(tag: THREE.Sprite, camera: THREE.Camera, grow: number) {
+  const parent = tag.parent;
+  tag.center.set(0.5, 0);
+  if (!parent) return;
+  parent.getWorldPosition(tagAnchor);
+  nameNorth.set(0, 1, 0).applyQuaternion(camera.quaternion);
+  tagAnchor.addScaledVector(nameNorth, 14 + grow * 2.4);
+  parent.worldToLocal(tagAnchor);
+  tag.position.copy(tagAnchor);
+}
 
 function repaintTag(tag: THREE.Sprite, name: string, _hull: string) {
   const canvas = tag.material.map?.image as HTMLCanvasElement | undefined;
@@ -127,13 +139,15 @@ export function Peers() {
     });
     const flying = shot.active;
     for (const tag of tags) {
-      tag.getWorldPosition(tagAnchor);
-      const dist = state.camera.position.distanceTo(tagAnchor);
+      const parent = tag.parent;
+      const dist = parent
+        ? state.camera.position.distanceTo(parent.getWorldPosition(tagAnchor))
+        : state.camera.position.distanceTo(tag.getWorldPosition(tagAnchor));
       const grow = flying
         ? THREE.MathUtils.clamp(dist / 36, 1.6, 22)
         : THREE.MathUtils.clamp(1 + Math.max(0, dist - 180) / 90, 1, 8);
       tag.scale.set(14 * grow, 3.5 * grow, 1);
-      tag.position.y = 12 + (grow - 1) * 2.2;
+      seatName(tag, state.camera, grow);
     }
   });
 

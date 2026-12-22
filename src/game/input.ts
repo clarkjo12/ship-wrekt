@@ -20,6 +20,8 @@ export const touch = {
   gun: false,
   bomb: false,
   boost: false,
+  torpedo: false,
+  brake: false,
 };
 
 /** Left stick. x is right, y is down. */
@@ -122,7 +124,22 @@ export function bindInput() {
   window.addEventListener("pointerdown", grab, true);
   window.addEventListener("blur", clear);
   const onVis = () => {
-    if (document.hidden) clear();
+    if (!document.hidden) return;
+    realKeys.clear();
+    stick.x = 0;
+    stick.y = 0;
+    touch.port = false;
+    touch.starboard = false;
+    touch.ahead = false;
+    touch.astern = false;
+    touch.pull = false;
+    touch.push = false;
+    touch.gun = false;
+    touch.bomb = false;
+    touch.boost = false;
+    touch.torpedo = false;
+    touch.brake = false;
+    window.dispatchEvent(new Event("keel-park"));
   };
   document.addEventListener("visibilitychange", onVis);
   return () => {
@@ -235,7 +252,8 @@ export function readControls() {
     gunHeld: keys.has("KeyJ") || touch.gun,
     bombHeld: keys.has("KeyK") || touch.bomb,
     boostHeld: keys.has("KeyL") || touch.boost,
-    torpedoHeld: keys.has("KeyI"),
+    torpedoHeld: !flying && (keys.has("KeyI") || touch.torpedo),
+    brakeHeld: flying && (keys.has("KeyI") || touch.brake),
   };
 }
 
@@ -244,6 +262,7 @@ let prevBridge = false;
 let prevReset = false;
 let prevBomb = false;
 let prevTorpedo = false;
+let prevBrake = false;
 
 export function acknowledgeHeld() {
   const keys = currentKeys();
@@ -252,6 +271,7 @@ export function acknowledgeHeld() {
   prevReset = keys.has("KeyR");
   prevBomb = keys.has("KeyK");
   prevTorpedo = keys.has("KeyI");
+  prevBrake = keys.has("KeyI");
 }
 
 export function consumeEdges(held: {
@@ -260,18 +280,21 @@ export function consumeEdges(held: {
   resetEdge: boolean;
   bombHeld: boolean;
   torpedoHeld: boolean;
+  brakeHeld: boolean;
 }) {
   const launch = (held.launchHeld && !prevLaunch) || launchQueued;
   const bridge = held.bridgeEdge && !prevBridge;
   const reset = (held.resetEdge && !prevReset) || resetQueued;
   const bomb = held.bombHeld && !prevBomb;
   const torpedo = held.torpedoHeld && !prevTorpedo;
+  const brake = held.brakeHeld && !prevBrake;
   prevLaunch = held.launchHeld;
   prevBridge = held.bridgeEdge;
   prevReset = held.resetEdge;
   prevBomb = held.bombHeld;
   prevTorpedo = held.torpedoHeld;
+  prevBrake = held.brakeHeld;
   launchQueued = false;
   resetQueued = false;
-  return { launch, bridge, reset, bomb, torpedo };
+  return { launch, bridge, reset, bomb, torpedo, brake };
 }

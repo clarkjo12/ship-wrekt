@@ -2,7 +2,7 @@ import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, run, ship, shot, spawnMote, splashes, wreck } from "@/game/sim";
+import { notePlaneDown, run, ship, shot, spawnMote, splashes, tune, wreck } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -60,6 +60,12 @@ export const sea = {
 
 let socket: WebSocket | null = null;
 let timer = 0;
+
+if (typeof window !== "undefined") {
+  window.addEventListener("keel-park", () => {
+    if (socket && socket.readyState === WebSocket.OPEN) sendInput(socket, true);
+  });
+}
 
 function socketUrl() {
   const query = new URLSearchParams(location.search).get("sea");
@@ -297,6 +303,11 @@ export function noteLocal(kind: string, fields: Record<string, string | number>)
 
 function hitLine(item: SeaEvent) {
   if (item.kind === "gun-hit" || item.cause === "rim") return "";
+  if (item.kind === "crash") {
+    const by = item.byName || "A jet";
+    const name = item.name || "a carrier";
+    return by === name ? `${by} crashed into their own deck` : `${by} flew into ${name}`;
+  }
   const weapon =
     item.kind === "bomb-hit" ? "a bomb" : item.cause === "mine" ? "a mine" : item.cause === "torpedo" ? "a torpedo" : "";
   if (!weapon) return "";
@@ -395,6 +406,40 @@ function applyWorld(data: {
   rememberShare(data.events);
 }
 
+function sendInput(ws: WebSocket, forced = false) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  const parked = forced || document.hidden;
+  const controls = parked ? null : readControls();
+  const flying = shot.active;
+  const plane = flying
+    ? {
+        x: shot.x,
+        y: shot.y,
+        z: shot.z,
+        nx: shot.nx,
+        ny: shot.ny,
+        nz: shot.nz,
+        vx: shot.vx,
+        vy: shot.vy,
+        vz: shot.vz,
+        gun: controls?.gunHeld ?? false,
+        bomb: controls?.bombHeld ?? false,
+      }
+    : null;
+  ws.send(
+    JSON.stringify({
+      t: "in",
+      throttle: controls?.throttle ?? 0,
+      steer: controls?.steer ?? 0,
+      boost: controls?.boostHeld ?? false,
+      mine: controls?.bombHeld ?? false,
+      torpedo: controls?.torpedoHeld ?? false,
+      crashRounds: tune.crashRounds,
+      plane,
+    }),
+  );
+}
+
 export function connectSea(name: string) {
   if (socket && socket.readyState !== WebSocket.CLOSED) return;
   const ws = new WebSocket(socketUrl());
@@ -424,34 +469,7 @@ export function connectSea(name: string) {
   };
   timer = window.setInterval(() => {
     if (!sea.on || ws.readyState !== WebSocket.OPEN) return;
-    const controls = readControls();
-    const flying = shot.active;
-    const plane = flying
-      ? {
-          x: shot.x,
-          y: shot.y,
-          z: shot.z,
-          nx: shot.nx,
-          ny: shot.ny,
-          nz: shot.nz,
-          vx: shot.vx,
-          vy: shot.vy,
-          vz: shot.vz,
-          gun: controls.gunHeld,
-          bomb: controls.bombHeld,
-        }
-      : null;
-    ws.send(
-      JSON.stringify({
-        t: "in",
-        throttle: controls.throttle,
-        steer: controls.steer,
-        boost: controls.boostHeld,
-        mine: controls.bombHeld,
-        torpedo: controls.torpedoHeld,
-        plane,
-      }),
-    );
+    sendInput(ws);
   }, 16);
 }
 

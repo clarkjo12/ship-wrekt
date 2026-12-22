@@ -551,6 +551,8 @@ a.btn {
   align-items: center;
   gap: 10px;
   transform: translateY(-50%);
+  pointer-events: auto;
+  touch-action: none;
 }
 
 .helm-row {
@@ -653,6 +655,15 @@ button.torpedo-timer {
   padding: 0;
   border: 0;
   background: transparent;
+  cursor: pointer;
+  touch-action: none;
+}
+
+button.jet-timer {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
   touch-action: none;
 }
@@ -823,6 +834,7 @@ button.torpedo-timer {
   background: color-mix(in oklab, #07141c 42%, transparent);
   box-shadow: inset 0 0 0 10px color-mix(in oklab, #07141c 28%, transparent);
   touch-action: none;
+  pointer-events: auto;
 }
 
 .stick-knob {
