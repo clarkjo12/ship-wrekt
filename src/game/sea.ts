@@ -84,7 +84,8 @@ function showShips(list: SeaShip[]) {
     peer.dormant = false;
     peer.bot = item.bot;
     peer.fromServer = true;
-    peer.hp = holdHp(item.id, item.hp);
+    const hp = holdHp(item.id, item.hp, item.x, item.z);
+    peer.hp = hp;
     if (peer.humanId !== item.id) {
       peer.sunkAge = 0;
       peer.x = item.x;
@@ -94,6 +95,28 @@ function showShips(list: SeaShip[]) {
     peer.name = item.name;
     peer.maxHp = 540;
     peer.kills = item.kills ?? peer.kills ?? 0;
+    const flown = sea.jets.find((jet) => jet.id === item.id);
+    pushPose(item.id, {
+      name: item.name,
+      x: item.x,
+      z: item.z,
+      yaw: item.yaw,
+      hp,
+      speed: item.speed,
+      jet: flown
+        ? {
+            x: flown.x,
+            y: flown.y,
+            z: flown.z,
+            nx: flown.nx,
+            ny: flown.ny,
+            nz: flown.nz,
+            yaw: Math.atan2(-flown.nx, -flown.nz),
+            pitch: Math.asin(Math.max(-1, Math.min(1, flown.ny))),
+            roll: 0,
+          }
+        : null,
+    });
   }
 }
 
@@ -183,7 +206,7 @@ export function glideFrame(dt: number) {
       }
     }
     if (me.name) ship.name = me.name;
-    paintHp(me.hp);
+    paintHp(me.hp, me.x, me.z);
   }
   const fx = -Math.sin(local.yaw);
   const fz = -Math.cos(local.yaw);
@@ -219,7 +242,7 @@ export function glideFrame(dt: number) {
       x: drawn.x,
       z: drawn.z,
       yaw: drawn.yaw,
-      hp: item.hp,
+      hp: holdHp(item.id, item.hp, item.x, item.z),
       speed: drawn.speed,
       jet: flown
         ? {
@@ -242,18 +265,22 @@ export function glideFrame(dt: number) {
 }
 
 const heldHp = new Map<string, number>();
+const heldAt = new Map<string, { x: number; z: number }>();
 
-function holdHp(id: string, reported: number) {
+function holdHp(id: string, reported: number, x = 0, z = 0) {
   const prev = heldHp.get(id);
-  if (prev == null || prev <= 0 || reported <= prev || reported - prev >= 200) {
+  const place = heldAt.get(id);
+  const jumped = place != null && Math.hypot(x - place.x, z - place.z) > 420;
+  if (Number.isFinite(x) && Number.isFinite(z)) heldAt.set(id, { x, z });
+  if (prev == null || prev <= 0 || reported <= prev || (jumped && reported > prev)) {
     heldHp.set(id, reported);
     return reported;
   }
   return prev;
 }
 
-function paintHp(reported: number) {
-  const next = holdHp(sea.id || "self", reported);
+function paintHp(reported: number, x = 0, z = 0) {
+  const next = holdHp(sea.id || "self", reported, x, z);
   if (next <= 0 || (sea.serverHp <= 0 && next > 0)) ship.pack = 0;
   sea.serverHp = next;
   ship.hp = Math.max(0, next);
@@ -360,7 +387,7 @@ function applyWorld(data: {
   const me = sea.ships.find((item) => item.id === sea.id);
   if (me) {
     if (me.name) ship.name = me.name;
-    paintHp(me.hp);
+    paintHp(me.hp, me.x, me.z);
     if (typeof data.kills === "number") run.kills = data.kills;
     else if (typeof me.kills === "number") run.kills = me.kills;
   }
