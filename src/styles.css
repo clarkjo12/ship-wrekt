@@ -251,6 +251,7 @@
   width: var(--hull-w);
   flex: none;
   text-align: center;
+  transform: translateX(-8px);
 }
 
 .name-label-dash,
