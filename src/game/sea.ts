@@ -261,7 +261,6 @@ function paintHp(reported: number) {
 
 const seenFeed = new Set<number>();
 const seenShare = new Set<number>();
-const toldHit = new Map<string, number>();
 
 export function noteLocal(kind: string, fields: Record<string, string | number>) {
   const parts = [`tick=${sea.tick}`, "local", kind];
@@ -270,9 +269,10 @@ export function noteLocal(kind: string, fields: Record<string, string | number>)
 }
 
 function hitLine(item: SeaEvent) {
+  if (item.kind === "gun-hit" || item.cause === "rim") return "";
   const weapon =
-    item.kind === "gun-hit" ? "guns" : item.kind === "bomb-hit" ? "a bomb" : item.cause === "mine" ? "a mine" : item.cause === "torpedo" ? "a torpedo" : "";
-  if (!weapon || item.cause === "rim") return "";
+    item.kind === "bomb-hit" ? "a bomb" : item.cause === "mine" ? "a mine" : item.cause === "torpedo" ? "a torpedo" : "";
+  if (!weapon) return "";
   const by = item.byName || "Sea";
   const name = item.name || "a carrier";
   return `${by} hit ${name} with ${weapon}`;
@@ -280,25 +280,16 @@ function hitLine(item: SeaEvent) {
 
 function rememberShare(items: SeaEvent[] | undefined) {
   if (!items) return;
-  const now = performance.now();
   for (const item of items) {
     if (seenShare.has(item.id)) continue;
     seenShare.add(item.id);
     console.log(`[share] ${item.line}`);
     const line = hitLine(item);
-    if (!line) continue;
-    const key = `${item.kind}:${item.by || ""}:${item.ship || ""}`;
-    const quiet = item.kind === "gun-hit" && now - (toldHit.get(key) || 0) < 700;
-    if (!quiet) {
-      toldHit.set(key, now);
-      notePlaneDown(item.byName || "Sea", item.name || "a carrier", line);
-    }
+    if (line) notePlaneDown(item.byName || "Sea", item.name || "a carrier", line);
     if (item.kind === "bomb-hit" && Number.isFinite(item.x) && Number.isFinite(item.z)) {
       spawnMote(splashes, item.x ?? 0, 2.2, item.z ?? 0, 0, 5, 0, 1.15);
       spawnMote(splashes, item.x ?? 0, 1.4, item.z ?? 0, 2, 2, -1, 0.8);
       playBomb();
-    } else if (item.kind === "gun-hit") {
-      playStrike(0.85);
     } else if (item.kind === "hull") {
       playStrike(item.cause === "mine" ? 0.6 : 0.7);
     }
