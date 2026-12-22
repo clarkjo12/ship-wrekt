@@ -207,15 +207,59 @@ function stepBoost(ship, dt, want) {
 function fillBots() {
   const pilots = humans.filter((human) => human.seat === "play");
   const need = Math.max(0, SEATS - pilots.length);
-  const bots = [...ships.values()].filter((ship) => ship.bot && ship.playing && (ship.hp > 0 || sinking(ship)));
+  const bots = [...ships.values()].filter(
+    (ship) => ship.bot && ship.playing && !ship.clearing && (ship.hp > 0 || sinking(ship)),
+  );
   while (bots.length < need) {
     const id = `bot-${nextBot++}`;
     const ship = makeShip(id, callsign(), true);
     ships.set(id, ship);
     bots.push(ship);
   }
-  const extras = bots.slice(need);
-  for (const bot of extras) ships.delete(bot.id);
+  while (bots.length > need) {
+    const living = bots.filter((bot) => bot.hp > 0);
+    if (living.length === 0) break;
+    let doomed = living[0];
+    for (const bot of living) if (bot.hp > doomed.hp) doomed = bot;
+    beginClear(doomed);
+    bots.splice(bots.indexOf(doomed), 1);
+  }
+}
+
+const skybombs = [];
+
+function beginClear(ship) {
+  if (!ship || ship.clearing || ship.hp <= 0) return;
+  ship.clearing = true;
+  ship.throttle = 0;
+  ship.steer = 0;
+  ship.speed = 0;
+  ship.wantBoost = false;
+  ship.boost = false;
+  skybombs.push({ x: ship.x, y: 110, z: ship.z, vy: -8, target: ship.id });
+}
+
+function stepSkybombs(dt) {
+  for (let i = skybombs.length - 1; i >= 0; i--) {
+    const bomb = skybombs[i];
+    const ship = ships.get(bomb.target);
+    if (!ship || ship.hp <= 0) {
+      skybombs.splice(i, 1);
+      continue;
+    }
+    bomb.x = ship.x;
+    bomb.z = ship.z;
+    bomb.vy -= 22 * dt;
+    bomb.y += bomb.vy * dt;
+    if (bomb.y > 5.5) continue;
+    ship.hp = 0;
+    ship.speed = 0;
+    ship.throttle = 0;
+    ship.steer = 0;
+    ship.credited = true;
+    ledger.note(tick, "skybomb", { ship: ship.id, name: ship.name, x: ship.x, z: ship.z, hp: 0 });
+    skybombs.splice(i, 1);
+  }
 }
 
 function assignSeats() {
@@ -270,7 +314,7 @@ function spawnMine(ship) {
 
 function stepBots(dt) {
   for (const ship of ships.values()) {
-    if (!ship.bot || ship.hp <= 0) continue;
+    if (!ship.bot || ship.hp <= 0 || ship.clearing) continue;
     ship.calm = Math.max(0, ship.calm - dt);
     let nearest = null;
     let best = 1e9;
@@ -326,6 +370,17 @@ function shoveBots() {
         dx /= dist;
         dz /= dist;
         const need = min - dist;
+        if (a.clearing || b.clearing) {
+          if (a.clearing && b.clearing) continue;
+          if (a.clearing) {
+            b.x += dx * need;
+            b.z += dz * need;
+          } else {
+            a.x -= dx * need;
+            a.z -= dz * need;
+          }
+          continue;
+        }
         if (a.bot && b.bot) {
           a.x -= dx * need * 0.5;
           a.z -= dz * need * 0.5;
@@ -345,6 +400,12 @@ function shoveBots() {
 
 function stepShips(dt) {
   for (const ship of ships.values()) {
+    if (ship.clearing && ship.hp > 0) {
+      ship.speed = 0;
+      ship.throttle = 0;
+      ship.steer = 0;
+      continue;
+    }
     if (ship.hp <= 0) {
       ship.sunkAge += dt;
       ship.speed = 0;
@@ -716,6 +777,7 @@ function snapshot(human, events = []) {
       owner: fish.owner,
     })),
     mines: mines.map((mine) => ({ x: mine.x, z: mine.z, owner: mine.owner })),
+    skybombs: skybombs.map((bomb) => ({ x: bomb.x, y: bomb.y, z: bomb.z })),
   };
 }
 
@@ -757,6 +819,7 @@ setInterval(() => {
     stepPlanes(TICK);
     stepCrashes(Date.now());
     stepWeapons(TICK);
+    stepSkybombs(TICK);
     reap();
     acc -= TICK;
   }

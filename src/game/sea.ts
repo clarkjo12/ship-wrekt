@@ -2,7 +2,7 @@ import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, splashes, tune, wreck } from "@/game/sim";
+import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, splashes, tune, wreck, dropRaft } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -46,6 +46,8 @@ export type SeaEvent = {
   cause?: string;
 };
 
+export type SeaSkybomb = { x: number; y: number; z: number };
+
 export const sea = {
   on: false,
   id: "",
@@ -54,6 +56,7 @@ export const sea = {
   ahead: 0,
   ships: [] as SeaShip[],
   jets: [] as SeaJet[],
+  skybombs: [] as SeaSkybomb[],
   serverHp: 540,
   ordnance: { torpedoes: [], mines: [] } as SeaOrdnance,
 };
@@ -339,6 +342,15 @@ function rememberShare(items: SeaEvent[] | undefined) {
     if (seenShare.has(item.id)) continue;
     seenShare.add(item.id);
     console.log(`[share] ${item.line}`);
+    if (item.kind === "skybomb") {
+      const x = item.x ?? 0;
+      const z = item.z ?? 0;
+      dropRaft(x, z);
+      spawnMote(splashes, x, 2.6, z, 0, 9, 0, 1.8);
+      spawnMote(splashes, x, 1.4, z, 5, 3, -3, 1.3);
+      spawnMote(splashes, x, 1.4, z, -4, 4, 4, 1.3);
+      playBomb();
+    }
     if (item.kind === "heal" && item.ship && typeof item.hp === "number") liftHp(item.ship, item.hp);
     const line = hitLine(item);
     const dead = typeof item.hp === "number" && item.hp <= 0;
@@ -405,6 +417,7 @@ function applyWorld(data: {
   feed?: Array<{ id: number; killer: string; victim: string }>;
   events?: SeaEvent[];
   jets?: SeaJet[];
+  skybombs?: SeaSkybomb[];
   ships?: SeaShip[];
   torpedoes?: SeaOrdnance["torpedoes"];
   mines?: SeaOrdnance["mines"];
@@ -415,6 +428,7 @@ function applyWorld(data: {
   sea.ahead = data.ahead ?? 0;
   sea.ships = data.ships ?? [];
   sea.jets = data.jets ?? [];
+  sea.skybombs = data.skybombs ?? [];
   sea.ordnance = {
     torpedoes: data.torpedoes ?? [],
     mines: data.mines ?? [],

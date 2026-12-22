@@ -816,6 +816,47 @@ function RemoteOrdnance() {
   );
 }
 
+function SkyBombs() {
+  const refs = useRef<Array<THREE.Group | null>>([]);
+  useFrame(() => {
+    const list = sea.skybombs;
+    for (let index = 0; index < refs.current.length; index++) {
+      const node = refs.current[index];
+      if (!node) continue;
+      const bomb = list[index];
+      node.visible = Boolean(bomb);
+      if (!bomb) continue;
+      node.position.set(bomb.x, bomb.y, bomb.z);
+    }
+  });
+  return (
+    <>
+      {[0, 1, 2].map((index) => (
+        <group
+          key={`skybomb-${index}`}
+          ref={(node) => {
+            refs.current[index] = node;
+          }}
+          visible={false}
+          scale={6.2}
+        >
+          <mesh>
+            <sphereGeometry args={[0.72, 16, 12]} />
+            <meshBasicMaterial color="#14181c" toneMapped={false} />
+          </mesh>
+          <mesh position={[0, -0.55, 0]}>
+            <sphereGeometry args={[0.22, 10, 8]} />
+            <meshBasicMaterial color="#ff2a2a" toneMapped={false} />
+          </mesh>
+          <sprite position={[0, -0.55, 0]} scale={[1.4, 1.4, 1]}>
+            <spriteMaterial color="#ff2a2a" transparent opacity={0.9} depthWrite={false} depthTest={false} toneMapped={false} />
+          </sprite>
+        </group>
+      ))}
+    </>
+  );
+}
+
 export function Seascape() {
   return (
     <>
@@ -831,6 +872,7 @@ export function Seascape() {
       ))}
       <Flyer />
       <Ordnance />
+      <SkyBombs />
       <RemoteOrdnance />
     </>
   );
