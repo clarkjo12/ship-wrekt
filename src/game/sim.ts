@@ -209,7 +209,7 @@ export function hurtPlayer(amount: number, by = "You", blow = "") {
     wreck.second = ranked.second;
     wreck.lived = run.aliveTime;
     youBlame.length = 0;
-    const line = blow ? `${blow}, and they sunk!` : `${ranked.killer} sunk ${ship.name}`;
+    const line = blow ? `${blow}, and it sunk!` : `${ranked.killer} sunk ${ship.name}`;
     notePlaneDown(ranked.killer, ship.name, line);
     dropRaft(ship.x, ship.z);
     clearOwnedMines(ship.name);
@@ -315,25 +315,15 @@ function rankCredit(book: Credit[]) {
 
 function postKill(victim: string, book: Credit[], blow = "") {
   const ranked = rankCredit(book);
-  const line = blow ? `${blow}, and they sunk!` : `${ranked.killer} sunk ${victim}`;
-  notePlaneDown(ranked.killer, victim, line);
+  const head = blow ? `${blow}, and it sunk!` : `${ranked.killer} sunk ${victim}`;
+  const second = ranked.secondName === "—" ? "" : `\n2nd ${ranked.secondName} ${ranked.second}%`;
+  notePlaneDown(ranked.killer, victim, `${head}\n1st ${ranked.firstName} ${ranked.first}%${second}`);
   const you = book.find((item) => item.name === ship.name);
   if ((you?.amount ?? 0) <= 0) {
     book.length = 0;
     return;
   }
   if (ranked.leaderIsYou) run.kills += 1;
-  killNotes.unshift({
-    id: killSerial++,
-    killer: ranked.killer,
-    victim,
-    firstName: ranked.firstName,
-    first: ranked.first,
-    secondName: ranked.secondName,
-    second: ranked.second,
-    age: 0,
-  });
-  if (killNotes.length > 3) killNotes.pop();
   book.length = 0;
 }
 

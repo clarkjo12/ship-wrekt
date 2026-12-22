@@ -1125,6 +1125,7 @@ button.jet-timer {
   color: var(--color-fg);
   text-align: center;
   font-size: 0.875rem;
+  white-space: pre-line;
 }
 
 .touch-bar {

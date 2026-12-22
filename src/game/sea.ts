@@ -2,7 +2,7 @@ import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, run, ship, shot, spawnMote, splashes, tune, wreck } from "@/game/sim";
+import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, splashes, tune, wreck } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -323,7 +323,8 @@ function rememberShare(items: SeaEvent[] | undefined) {
     seenShare.add(item.id);
     console.log(`[share] ${item.line}`);
     const line = hitLine(item);
-    if (line) notePlaneDown(item.byName || "Sea", item.name || "a carrier", line);
+    const dead = typeof item.hp === "number" && item.hp <= 0;
+    if (line) notePlaneDown(item.byName || "Sea", item.name || "a carrier", dead ? `${line}, and it sunk!` : line);
     if (item.kind === "bomb-hit" && Number.isFinite(item.x) && Number.isFinite(item.z)) {
       spawnMote(splashes, item.x ?? 0, 2.2, item.z ?? 0, 0, 5, 0, 1.15);
       spawnMote(splashes, item.x ?? 0, 1.4, item.z ?? 0, 2, 2, -1, 0.8);
@@ -339,13 +340,28 @@ function rememberShare(items: SeaEvent[] | undefined) {
   }
 }
 
+function alreadySunk(name: string) {
+  return planeNotes.some((note) => note.victim === name && note.age < 3 && note.line.includes("sunk!"));
+}
+
 function rememberFeed(items: Array<{ id: number; killer: string; victim: string }> | undefined) {
   if (!items) return;
   for (const item of items) {
     if (seenFeed.has(item.id)) continue;
     seenFeed.add(item.id);
-    notePlaneDown(item.killer, item.victim, `${item.killer} sunk ${item.victim}`);
     if (item.victim === ship.name) wreck.sunkBy = item.killer;
+    if (alreadySunk(item.victim)) continue;
+    const blow = planeNotes.find(
+      (note) =>
+        note.victim === item.victim &&
+        note.age < 3 &&
+        /( hit |flew into |crashed into |ran into )/.test(note.line),
+    );
+    if (blow) {
+      blow.line = `${blow.line}, and it sunk!`;
+      continue;
+    }
+    notePlaneDown(item.killer, item.victim, `${item.killer} sunk ${item.victim}`);
   }
   while (seenFeed.size > 40) {
     const first = seenFeed.values().next().value;
@@ -402,8 +418,8 @@ function applyWorld(data: {
     if (typeof data.kills === "number") run.kills = data.kills;
     else if (typeof me.kills === "number") run.kills = me.kills;
   }
-  rememberFeed(data.feed);
   rememberShare(data.events);
+  rememberFeed(data.feed);
 }
 
 function sendInput(ws: WebSocket, forced = false) {
