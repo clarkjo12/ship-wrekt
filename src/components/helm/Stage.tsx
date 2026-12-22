@@ -3,13 +3,13 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { BallCollider, CuboidCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { lobby } from "@/game/lobby";
-import { watchedPeer } from "@/game/peers";
+import { peers, watchedPeer } from "@/game/peers";
 import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune, blooms } from "@/game/sim";
 import { skyAngle } from "@/game/sky";
 import { waveHeight } from "@/game/waves";
 import { Lamp, Phantom, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
-import { sea, type SeaShip } from "@/game/sea";
+import { sea } from "@/game/sea";
 
 const eye = new THREE.Vector3();
 const aim = new THREE.Vector3();
@@ -336,9 +336,9 @@ export function ChaseRig() {
     boostCam.current += (want - boostCam.current) * Math.min(1, dt * 2.4);
     const pull = boostCam.current;
     const watching = !ship.started
-      ? sea.ships.reduce<SeaShip | null>((best, item) => {
-          if (item.hp <= 0 || item.id === sea.id) return best;
-          if (!best || item.hp > best.hp) return item;
+      ? peers.reduce<(typeof peers)[number] | null>((best, peer) => {
+          if (peer.dormant || peer.hp <= 0) return best;
+          if (!best || peer.hp > best.hp) return peer;
           return best;
         }, null)
       : lobby.seat === "queue"
@@ -355,10 +355,10 @@ export function ChaseRig() {
       const yaw = watching.yaw;
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
-      const follow = ship.started ? 61 : 96;
-      const height = ship.started ? 24 : 42;
-      eye.set(watching.x - fx * follow, height, watching.z - fz * follow);
-      aim.set(watching.x + fx * 18, ship.started ? 2 : 6, watching.z + fz * 18);
+      const follow = ship.started ? 61 : 78;
+      const height = ship.started ? 24 : 28;
+      eye.set(watching.x - fx * follow + Math.cos(yaw) * 6, height, watching.z - fz * follow - Math.sin(yaw) * 6);
+      aim.set(watching.x + fx * 28, 3.2, watching.z + fz * 28);
       fov = ship.started ? 42 : 52;
     } else if (!ship.started) {
       const t = performance.now() * 0.00008;

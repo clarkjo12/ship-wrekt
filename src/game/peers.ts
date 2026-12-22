@@ -133,10 +133,10 @@ export const peers: RemoteCarrier[] = [
     name: "Keel",
     hull: "330",
     stripe: "#d7dde4",
-    x: 0,
-    z: 0,
+    x: 210,
+    z: -460,
     yaw: 1.2,
-    speed: 0,
+    speed: 11,
     rudder: 0,
     heading: 0,
     wander: 1.2,
@@ -147,7 +147,7 @@ export const peers: RemoteCarrier[] = [
     rz: -Math.sin(1.2),
     vx: 0,
     vz: 0,
-    hp: 0,
+    hp: 540,
     maxHp: 540,
     kills: 0,
     sunkAge: 0,
@@ -157,7 +157,7 @@ export const peers: RemoteCarrier[] = [
     humanId: "",
     fromServer: false,
     bot: true,
-    dormant: true,
+    dormant: false,
   },
 ];
 
@@ -266,7 +266,7 @@ function sortieStrike(sortie: Sortie, dt: number, time: number, ownerId: string)
 }
 
 function stepSorties(dt: number, time: number) {
-  if (!ship.started || run.falling || run.over) return;
+  if (ship.started && (run.falling || run.over)) return;
   for (let index = 0; index < peers.length; index++) {
     const peer = peers[index];
     const sortie = sorties[index];
@@ -277,8 +277,9 @@ function stepSorties(dt: number, time: number) {
     }
     if (peer.humanId && !peer.bot) continue;
     peer.launchIn -= dt;
-    if (!sortie.live && peer.launchIn <= 0 && Math.hypot(peer.x - ship.x, peer.z - ship.z) < WORLD_R) {
-      launchJet(peer, sortie, time);
+    if (!sortie.live && peer.launchIn <= 0) {
+      const mark = ship.started ? ship : peers.find((other) => other !== peer && other.hp > 0 && !other.dormant);
+      if (mark && Math.hypot(peer.x - mark.x, peer.z - mark.z) < WORLD_R) launchJet(peer, sortie, time);
     }
     if (!sortie.live) continue;
     sortie.age += dt;
@@ -290,7 +291,14 @@ function stepSorties(dt: number, time: number) {
     let tx = ship.x;
     let ty = Math.max(18, ship.y + 14);
     let tz = ship.z;
-    if (shot.active && Math.hypot(shot.x - sortie.x, shot.z - sortie.z) < 160) {
+    if (!ship.started) {
+      const foe = peers.find((other) => other !== peer && other.hp > 0 && !other.dormant);
+      if (foe) {
+        tx = foe.x;
+        ty = 18;
+        tz = foe.z;
+      }
+    } else if (shot.active && Math.hypot(shot.x - sortie.x, shot.z - sortie.z) < 160) {
       tx = shot.x;
       ty = shot.y + 6;
       tz = shot.z;
@@ -663,7 +671,7 @@ export function stepPeers(dt: number, time: number) {
     aimPeer(peer);
     peer.torpedoWait = Math.max(0, peer.torpedoWait - dt);
     peer.mineWait = Math.max(0, peer.mineWait - dt);
-    if (quarry && ship.started && !wreck.sinking && !peer.fromServer) {
+    if (quarry && !peer.fromServer && (!ship.started || !wreck.sinking)) {
       const dx = quarry.x - peer.x;
       const dz = quarry.z - peer.z;
       const gap = Math.hypot(dx, dz) || 1;
