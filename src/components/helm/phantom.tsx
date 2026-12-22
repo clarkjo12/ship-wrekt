@@ -149,6 +149,60 @@ export function RunwayLights() {
   );
 }
 
+const TOWER_WINDOWS: ReadonlyArray<readonly [number, number, number]> = [
+  [3.14, 3.42, 5.75],
+  [3.14, 3.42, 6.2],
+  [3.14, 3.42, 6.65],
+  [3.14, 3.42, 7.1],
+  [2.96, 2.62, 4.7],
+  [2.96, 2.62, 5.45],
+  [2.96, 2.62, 6.2],
+  [2.96, 2.62, 6.95],
+  [2.96, 2.62, 7.7],
+  [2.74, 1.55, 3.45],
+  [2.74, 1.55, 4.15],
+  [2.74, 1.55, 4.85],
+];
+
+function TowerWindow({ position }: { position: readonly [number, number, number] }) {
+  return (
+    <mesh position={position} userData={{ glow: 1 }}>
+      <boxGeometry args={[0.05, 0.18, 0.32]} />
+      <meshBasicMaterial color={lift("#ffd2a1")} transparent opacity={0} toneMapped={false} />
+    </mesh>
+  );
+}
+
+export function TowerLights() {
+  const windows = useRef<THREE.Group>(null);
+  const beacons = useRef<THREE.Group>(null);
+  useNightFade(windows, () => glow.tower);
+  useFrame(({ clock }) => {
+    const node = beacons.current;
+    if (!node) return;
+    const time = clock.elapsedTime;
+    fadeNight(node, time, glow.tower, 3.1);
+    node.visible = nightAmount(time) > 0.02 && glow.tower > 0.01;
+  });
+  return (
+    <group>
+      <group ref={windows} visible={false}>
+        {TOWER_WINDOWS.map((spot) => (
+          <TowerWindow key={`${spot[1]}-${spot[2]}`} position={spot} />
+        ))}
+      </group>
+      <group ref={beacons} visible={false}>
+        <Lamp position={[3.52, 6.5, 5.35]} color="#ff3b3b" size={0.07} />
+        <Lamp position={[2.82, 6.32, 5.35]} color="#ffd9a0" size={0.035} />
+        <Lamp position={[4.22, 6.32, 5.35]} color="#ffd9a0" size={0.035} />
+        <Lamp position={[3.9, 5.98, 6.7]} color="#f4f7fb" size={0.06} />
+        <Lamp position={[2.85, 5.72, 6.7]} color="#ff3b3b" size={0.04} />
+        <Lamp position={[4.95, 5.72, 6.7]} color="#ff3b3b" size={0.04} />
+      </group>
+    </group>
+  );
+}
+
 export function Phantom() {
   const gltf = useGLTF(URL);
   const object = useMemo(() => {

@@ -57,7 +57,7 @@ import { lobby } from "@/game/lobby";
 import { glideFrame, grantPack, sea } from "@/game/sea";
 import { surfacePose, waveHeight, waveVelocityY } from "@/game/waves";
 import { CARRIER_BOXES, buildCarrier, jetTouchesCarrier } from "@/components/helm/parts";
-import { DeckJets, Lamp, RunwayLights, fadeNight, nightAmount } from "@/components/helm/phantom";
+import { DeckJets, Lamp, RunwayLights, TowerLights, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
 import { HullBar, HullFire } from "@/components/helm/Stage";
 
@@ -757,7 +757,6 @@ export function Ship() {
   const propStbd = useRef<THREE.Group>(null);
   const rudder = useRef<THREE.Group>(null);
   const boatLamps = useRef<THREE.Group>(null);
-  const mastLight = useRef<THREE.Mesh>(null);
   const rimSplash = useRef(0);
   const lit = useRef(false);
   const serverDeath = useRef(false);
@@ -1276,8 +1275,6 @@ export function Ship() {
         material.emissiveIntensity = (obj.userData.baseEmit as number) * night * bright;
       });
     }
-    if (mastLight.current) mastLight.current.visible = Math.sin(time * 2.4) > 0;
-
     if (respawned) {
       const placed = rb.translation();
       ship.x = placed.x;
@@ -1376,6 +1373,7 @@ export function Ship() {
       <mesh geometry={model.stern} material={mat.sternMat} position={[0, -1.15, 14.05]} />
       <DeckJets catapult />
       <RunwayLights />
+      <TowerLights />
       <group ref={rotor} position={[-3.15, 0.86, 11.35]}>
         <mesh material={mat.darkMat}>
           <boxGeometry args={[2.15, 0.025, 0.1]} />
@@ -1408,10 +1406,6 @@ export function Ship() {
         <mesh position={[0, 0.42, 15.7]}>
           <sphereGeometry args={[0.1, 10, 8]} />
           <meshStandardMaterial color="#e7eef2" emissive="#e7eef2" emissiveIntensity={0.84} />
-        </mesh>
-        <mesh ref={mastLight} position={[3.9, 4.72, 6.7]}>
-          <sphereGeometry args={[0.09, 10, 8]} />
-          <meshStandardMaterial color="#e7eef2" emissive="#e7eef2" emissiveIntensity={1.2} />
         </mesh>
       </group>
       <HullBar read={() => (ship.maxHp > 0 ? ship.hp / ship.maxHp : 0)} />

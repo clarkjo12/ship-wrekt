@@ -140,25 +140,25 @@
 .title-mark {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
+  align-items: center;
   justify-content: center;
   margin-top: 8px;
-  min-height: 7.1rem;
   padding-bottom: 0;
   border-bottom: 0;
 }
 
 .title-group {
-  width: 86%;
+  width: min(86%, 22rem);
   align-self: center;
+  container-type: inline-size;
 }
 
 .title-squiggle {
   display: block;
-  width: calc(100% + 22px);
-  height: 24px;
-  margin-top: -12px;
-  margin-left: -11px;
+  width: calc(100% + 9.2cqw);
+  height: 6.69cqw;
+  margin-top: -3.6cqw;
+  margin-left: -4.6cqw;
 }
 
 .title-slot {
@@ -211,7 +211,7 @@
   grid-template-rows: auto 48px;
   row-gap: 4px;
   align-items: center;
-  margin-top: 2px;
+  margin-top: 18px;
   position: relative;
   font-size: 1.5rem;
 }
@@ -225,7 +225,7 @@
   box-sizing: border-box;
   height: 48px;
   width: calc((100% - 1.35rem) / 2 + 1.35rem + var(--hull-w));
-  border: 1px solid var(--color-border);
+  border: 1px solid color-mix(in oklab, var(--color-accent) 50%, black);
   border-radius: var(--radius-control);
   background: var(--color-bg);
   pointer-events: none;
@@ -321,15 +321,21 @@
   flex: 1;
   align-items: flex-end;
   justify-content: flex-start;
+  min-width: 0;
   height: 48px;
-  padding-left: 16px;
+  padding-left: clamp(6px, 2.4vw, 16px);
+  container-type: inline-size;
 }
 
 .name-roll-slot .name-roll {
+  max-width: 100%;
+  min-width: 0;
   min-height: 34px;
   height: 34px;
-  padding: 0 12px;
-  font-size: 0.82rem;
+  box-sizing: border-box;
+  padding: 0 clamp(6px, 10cqi, 12px);
+  font-size: clamp(0.62rem, 22cqi, 0.82rem);
+  white-space: nowrap;
   border-color: color-mix(in oklab, var(--color-accent) 50%, black);
   background: #0e141a;
   color: #e8eaed;
@@ -426,8 +432,8 @@ a.btn {
   text-decoration: none;
 }
 
-.play-btn {
-  margin-top: 16px;
+.btn.play-btn {
+  margin-top: 20px;
 }
 
 .play-btn:disabled {
@@ -850,8 +856,16 @@ button.torpedo-timer {
 }
 
 @media (pointer: coarse), (max-width: 800px) {
-  .hint {
+  .hint,
+  .legend {
     display: none;
+  }
+
+  .stick,
+  .side-dock {
+    top: auto;
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    transform: none;
   }
 }
 

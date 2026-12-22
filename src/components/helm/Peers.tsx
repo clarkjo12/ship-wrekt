@@ -5,7 +5,7 @@ import { shot } from "@/game/sim";
 import { peers, sorties, stepPeers } from "@/game/peers";
 import { surfacePose } from "@/game/waves";
 import { buildCarrier } from "@/components/helm/parts";
-import { DeckJets, Phantom, RunwayLights } from "@/components/helm/phantom";
+import { DeckJets, Phantom, RunwayLights, TowerLights } from "@/components/helm/phantom";
 import { HullBar, HullFire } from "@/components/helm/Stage";
 
 const tagAnchor = new THREE.Vector3();
@@ -260,6 +260,7 @@ function PeerHull({
       <mesh geometry={stern} material={mat.sternMat} position={[0, -1.15, 14.05]} castShadow receiveShadow />
       <DeckJets />
       <RunwayLights />
+      <TowerLights />
       <group
         ref={(node) => {
           rotors.current[index] = node;

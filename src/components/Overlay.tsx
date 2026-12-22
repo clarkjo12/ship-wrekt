@@ -302,6 +302,7 @@ const LIGHT_ROWS: Array<{ key: keyof typeof glow; label: string }> = [
   { key: "mine", label: "Mine light" },
   { key: "bomb", label: "Bomb light" },
   { key: "boat", label: "Boat lights" },
+  { key: "tower", label: "Tower lights" },
   { key: "chute", label: "Parachute light" },
   { key: "raft", label: "Health raft light" },
 ];
@@ -518,33 +519,24 @@ export function Overlay() {
                     <img className="title-logo" src={logo} alt="Ship-Wrekt" />
                   </h1>
                 </div>
-                <svg className="title-squiggle" viewBox="0 0 410 48" preserveAspectRatio="none" aria-hidden="true">
+                <svg className="title-squiggle" viewBox="0 0 410 44" preserveAspectRatio="none" aria-hidden="true" strokeLinecap="round" strokeLinejoin="round">
                 <path
                   d="M 9.6 8 L 18.6 10.1 L 28.4 11.4 L 37.7 11.4 L 48.5 11.5 L 56.7 10.5 L 67.7 8.7 L 74.4 7.9 L 86.2 8.4 L 96.1 9 L 102.7 8.5 L 109.5 8.2 L 117.3 7.2 L 126.4 5.4 L 137.5 4.1 L 147.5 3.4 L 157.7 2.9 L 165.7 2.7 L 177.7 3.7 L 188.1 5.3 L 195.8 6 L 202.7 6 L 211.4 6.6 L 220.1 7.7 L 231.2 9.5 L 238.9 9.5 L 248 10.3 L 256.6 11.8 L 266.6 11.7 L 274.6 12 L 282.9 11.1 L 293.6 11.4 L 301.4 10.6 L 308.3 9 L 315.7 8.5 L 324.7 8.2 L 335.2 7.2 L 345.3 5.7 L 354.1 3.8 L 362.1 2 L 373 2 L 384.4 1.6 L 393 0.9 L 403.1 1.4"
                   fill="none"
                   stroke="#dcdde1"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
+                  strokeWidth="3.2"
                 />
                 <path
-                  d="M 9.6 20 L 18.6 22.1 L 28.4 23.4 L 37.7 23.4 L 48.5 23.5 L 56.7 22.5 L 67.7 20.7 L 74.4 19.9 L 86.2 20.4 L 96.1 21 L 102.7 20.5 L 109.5 20.2 L 117.3 19.2 L 126.4 17.4 L 137.5 16.1 L 147.5 15.4 L 157.7 14.9 L 165.7 14.7 L 177.7 15.7 L 188.1 17.3 L 195.8 18 L 202.7 18 L 211.4 18.6 L 220.1 19.7 L 231.2 21.5 L 238.9 21.5 L 248 22.3 L 256.6 23.8 L 266.6 23.7 L 274.6 24 L 282.9 23.1 L 293.6 23.4 L 301.4 22.6 L 308.3 21 L 315.7 20.5 L 324.7 20.2 L 335.2 19.2 L 345.3 17.7 L 354.1 15.8 L 362.1 14 L 373 14 L 384.4 13.6 L 393 12.9 L 403.1 13.4"
+                  d="M 9.6 17.6 L 18.6 19.7 L 28.4 21 L 37.7 21 L 48.5 21.1 L 56.7 20.1 L 67.7 18.3 L 74.4 17.5 L 86.2 18 L 96.1 18.6 L 102.7 18.1 L 109.5 17.8 L 117.3 16.8 L 126.4 15 L 137.5 13.7 L 147.5 13 L 157.7 12.5 L 165.7 12.3 L 177.7 13.3 L 188.1 14.9 L 195.8 15.6 L 202.7 15.6 L 211.4 16.2 L 220.1 17.3 L 231.2 19.1 L 238.9 19.1 L 248 19.9 L 256.6 21.4 L 266.6 21.3 L 274.6 21.6 L 282.9 20.7 L 293.6 21 L 301.4 20.2 L 308.3 18.6 L 315.7 18.1 L 324.7 17.8 L 335.2 16.8 L 345.3 15.3 L 354.1 13.4 L 362.1 11.6 L 373 11.6 L 384.4 11.2 L 393 10.5 L 403.1 11"
                   fill="none"
                   stroke="#dcdde1"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
+                  strokeWidth="3.2"
                 />
                 <path
-                  d="M 9.6 32 L 18.6 34.1 L 28.4 35.4 L 37.7 35.4 L 48.5 35.5 L 56.7 34.5 L 67.7 32.7 L 74.4 31.9 L 86.2 32.4 L 96.1 33 L 102.7 32.5 L 109.5 32.2 L 117.3 31.2 L 126.4 29.4 L 137.5 28.1 L 147.5 27.4 L 157.7 26.9 L 165.7 26.7 L 177.7 27.7 L 188.1 29.3 L 195.8 30 L 202.7 30 L 211.4 30.6 L 220.1 31.7 L 231.2 33.5 L 238.9 33.5 L 248 34.3 L 256.6 35.8 L 266.6 35.7 L 274.6 36 L 282.9 35.1 L 293.6 35.4 L 301.4 34.6 L 308.3 33 L 315.7 32.5 L 324.7 32.2 L 335.2 31.2 L 345.3 29.7 L 354.1 27.8 L 362.1 26 L 373 26 L 384.4 25.6 L 393 24.9 L 403.1 25.4"
+                  d="M 9.6 27.2 L 18.6 29.3 L 28.4 30.6 L 37.7 30.6 L 48.5 30.7 L 56.7 29.7 L 67.7 27.9 L 74.4 27.1 L 86.2 27.6 L 96.1 28.2 L 102.7 27.7 L 109.5 27.4 L 117.3 26.4 L 126.4 24.6 L 137.5 23.3 L 147.5 22.6 L 157.7 22.1 L 165.7 21.9 L 177.7 22.9 L 188.1 24.5 L 195.8 25.2 L 202.7 25.2 L 211.4 25.8 L 220.1 26.9 L 231.2 28.7 L 238.9 28.7 L 248 29.5 L 256.6 31 L 266.6 30.9 L 274.6 31.2 L 282.9 30.3 L 293.6 30.6 L 301.4 29.8 L 308.3 28.2 L 315.7 27.7 L 324.7 27.4 L 335.2 26.4 L 345.3 24.9 L 354.1 23 L 362.1 21.2 L 373 21.2 L 384.4 20.8 L 393 20.1 L 403.1 20.6"
                   fill="none"
                   stroke="#dcdde1"
-                  strokeWidth="1.6"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
+                  strokeWidth="3.2"
                 />
               </svg>
               </div>

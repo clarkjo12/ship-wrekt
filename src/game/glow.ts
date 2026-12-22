@@ -7,4 +7,5 @@ export const glow = {
   boat: 1,
   chute: 1,
   raft: 1,
+  tower: 1,
 };
