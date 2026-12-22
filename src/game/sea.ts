@@ -272,24 +272,41 @@ export function glideFrame(dt: number) {
 
 const heldHp = new Map<string, number>();
 const heldAt = new Map<string, { x: number; z: number }>();
+const healQueue: string[] = [];
 
 function holdHp(id: string, reported: number, x = 0, z = 0) {
   const prev = heldHp.get(id);
   const place = heldAt.get(id);
   const jumped = place != null && Math.hypot(x - place.x, z - place.z) > 420;
   if (Number.isFinite(x) && Number.isFinite(z)) heldAt.set(id, { x, z });
-  if (prev == null || prev <= 0 || reported <= prev || (jumped && reported > prev)) {
+  const room = id === (sea.id || "self") ? ship.pack + 1 : 0;
+  if (
+    prev == null ||
+    prev <= 0 ||
+    reported <= prev ||
+    (jumped && reported > prev) ||
+    (reported > prev && reported - prev <= room)
+  ) {
     heldHp.set(id, reported);
     return reported;
   }
   return prev;
 }
 
+export function liftHp(id: string, hp: number) {
+  if (!Number.isFinite(hp)) return;
+  heldHp.set(id, hp);
+}
+
 function paintHp(reported: number, x = 0, z = 0) {
+  const prev = sea.serverHp;
   const next = holdHp(sea.id || "self", reported, x, z);
-  if (next <= 0 || (sea.serverHp <= 0 && next > 0)) ship.pack = 0;
+  if (next <= 0 || (prev <= 0 && next > 0)) ship.pack = 0;
+  else if (next > prev + 0.5) ship.pack = Math.max(0, ship.pack - (next - prev));
   sea.serverHp = next;
-  ship.hp = Math.max(0, next);
+  const shown = Math.min(ship.maxHp, Math.max(0, next) + ship.pack);
+  if (shown >= ship.maxHp) ship.pack = Math.max(0, ship.maxHp - Math.max(0, next));
+  ship.hp = Math.min(ship.maxHp, Math.max(0, next) + ship.pack);
 }
 
 const seenFeed = new Set<number>();
@@ -322,6 +339,7 @@ function rememberShare(items: SeaEvent[] | undefined) {
     if (seenShare.has(item.id)) continue;
     seenShare.add(item.id);
     console.log(`[share] ${item.line}`);
+    if (item.kind === "heal" && item.ship && typeof item.hp === "number") liftHp(item.ship, item.hp);
     const line = hitLine(item);
     const dead = typeof item.hp === "number" && item.hp <= 0;
     if (line) notePlaneDown(item.byName || "Sea", item.name || "a carrier", dead ? `${line}, and it sunk!` : line);
@@ -370,11 +388,12 @@ function rememberFeed(items: Array<{ id: number; killer: string; victim: string 
   }
 }
 
-/** A raft heal is applied on the ship you can see. Fraction is of a full bar. */
+/** A raft heal is applied on the ship you can see, then confirmed by the server. */
 export function grantPack(fraction = 0.33) {
   const gain = ship.maxHp * fraction;
   ship.hp = Math.min(ship.maxHp, ship.hp + gain);
   ship.pack += gain;
+  healQueue.push(fraction >= 0.2 ? "raft" : "chute");
 }
 
 function applyWorld(data: {
@@ -410,6 +429,7 @@ function applyWorld(data: {
     history.push({ t: performance.now(), ships: sea.ships });
     if (history.length > 12) history.shift();
   }
+  rememberShare(data.events);
   showShips(sea.ships);
   const me = sea.ships.find((item) => item.id === sea.id);
   if (me) {
@@ -418,7 +438,6 @@ function applyWorld(data: {
     if (typeof data.kills === "number") run.kills = data.kills;
     else if (typeof me.kills === "number") run.kills = me.kills;
   }
-  rememberShare(data.events);
   rememberFeed(data.feed);
 }
 
@@ -451,6 +470,7 @@ function sendInput(ws: WebSocket, forced = false) {
       mine: controls?.bombHeld ?? false,
       torpedo: controls?.torpedoHeld ?? false,
       crashRounds: tune.crashRounds,
+      heal: healQueue.shift() || "",
       plane,
     }),
   );

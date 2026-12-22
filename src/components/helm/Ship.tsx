@@ -1579,6 +1579,24 @@ function chuteOnShip(
   return discHitsShip(x, z, Math.min(y0, y1) + 0.12, Math.max(y0, y1) + 1.05, 0.2, ox, oy, oz, fx, fz, rx, rz);
 }
 
+function overDeck(
+  x: number,
+  z: number,
+  ox: number,
+  oz: number,
+  fx: number,
+  fz: number,
+  rx: number,
+  rz: number,
+) {
+  const dx = x - ox;
+  const dz = z - oz;
+  if (dx * dx + dz * dz > 40 * 40) return false;
+  const beam = dx * rx + dz * rz;
+  const along = -(dx * fx + dz * fz);
+  return Math.abs(beam) < 7.4 && along > -15.2 && along < 15.6;
+}
+
 function stepChutes(dt: number) {
   const time = performance.now() * 0.001;
   for (const chute of chutes) {
@@ -1605,6 +1623,7 @@ function stepChutes(dt: number) {
     const low = Math.min(prevY, chute.y);
     const high = Math.max(prevY, chute.y);
     const open = dropping;
+    const lowEnough = !chute.falling || chute.y < 14;
     let caught = "";
     if (
       ship.hp > 0 &&
@@ -1623,7 +1642,8 @@ function stepChutes(dt: number) {
         ship.fz,
         ship.rx,
         ship.rz,
-      ))
+      ) ||
+        (lowEnough && overDeck(chute.x, chute.z, ship.x, ship.z, ship.fx, ship.fz, ship.rx, ship.rz)))
     ) {
       caught = "you";
     } else {
@@ -1644,23 +1664,20 @@ function stepChutes(dt: number) {
             peer.fz,
             peer.rx,
             peer.rz,
-          )
+          ) ||
+          (lowEnough && overDeck(chute.x, chute.z, peer.x, peer.z, peer.fx, peer.fz, peer.rx, peer.rz))
         ) {
           caught = "peer";
           break;
         }
       }
     }
+    const canopyY = chute.falling ? chute.y + 1.1 : waveHeight(chute.x, chute.z, time) + 1.1;
+    const jetGrab =
+      shot.active && Math.hypot(shot.x - chute.x, shot.y - canopyY, shot.z - chute.z) < 16;
+    if (jetGrab) caught = "you";
     if (caught) {
       if (caught === "you") heal(0.066);
-      chute.live = false;
-      continue;
-    }
-    if (chute.falling) continue;
-    const jet =
-      shot.active && shot.y < 8 && Math.hypot(shot.x - chute.x, shot.z - chute.z) < 10;
-    if (jet) {
-      heal(0.066);
       chute.live = false;
     }
   }

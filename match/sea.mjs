@@ -27,6 +27,7 @@ const GUN_DAMAGE = 3.2;
 const GUN_INTERVAL = 0.08;
 const BOMB_DAMAGE = 184;
 const BOMB_WAIT = 2.5;
+const BOMB_RADIUS = 22;
 const JET_MAX = 150;
 const BOXES = [
   [-4.18, 4.18, -0.09, 0.13, -12.97, 13.27],
@@ -644,7 +645,18 @@ function stepWeapons(dt) {
       }
     }
     if (hit) hurt(hit, BOMB_DAMAGE, bomb.owner, "bomb-hit", "bomb");
-    if (hit || bomb.y <= 0.4 || bomb.life <= 0) bombs.splice(i, 1);
+    if (hit || bomb.y <= 1.2 || bomb.life <= 0) {
+      if (!hit && bomb.y <= 1.2) {
+        for (const ship of ships.values()) {
+          if (ship.hp <= 0 || ship.id === bomb.owner) continue;
+          const dist = Math.hypot(ship.x - bomb.x, ship.z - bomb.z);
+          if (dist >= BOMB_RADIUS) continue;
+          const amount = BOMB_DAMAGE * (1 - dist / BOMB_RADIUS);
+          if (amount > 1) hurt(ship, amount, bomb.owner, "bomb-hit", "bomb");
+        }
+      }
+      bombs.splice(i, 1);
+    }
   }
 }
 
@@ -779,6 +791,15 @@ function attach(socket) {
         const torpedoDown = Boolean(msg.torpedo) && !human.torpedoEdge;
         human.mineEdge = Boolean(msg.mine);
         human.torpedoEdge = Boolean(msg.torpedo);
+        if ((msg.heal === "raft" || msg.heal === "chute") && Date.now() - (human.healAt || 0) >= (msg.heal === "raft" ? 700 : 350)) {
+          const healed = ships.get(human.id);
+          if (healed && healed.hp > 0) {
+            human.healAt = Date.now();
+            const gain = MAX_HP * (msg.heal === "raft" ? 0.33 : 0.066);
+            healed.hp = Math.min(MAX_HP, healed.hp + gain);
+            ledger.note(tick, "heal", { ship: healed.id, name: healed.name, hp: healed.hp, cause: msg.heal });
+          }
+        }
         applyInput(human, { ...msg, mine: mineDown, torpedo: torpedoDown });
       }
     } catch {
