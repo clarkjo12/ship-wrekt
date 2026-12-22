@@ -6,7 +6,7 @@ import { glow } from "@/game/glow";
 import { acknowledgeHeld, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
 import { installCrashLog, perf, perfLines } from "@/game/perf";
 import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, botTune, killNotes, planeNotes, requestAtom, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
-import { connectSea, deploySea } from "@/game/sea";
+import { connectSea, deploySea, sea } from "@/game/sea";
 import { Online } from "@/components/Online";
 import { lobby } from "@/game/lobby";
 import { peers, sorties } from "@/game/peers";
@@ -438,6 +438,7 @@ export function Overlay() {
   const [stats, setStats] = useState(false);
   const [lights, setLights] = useState(false);
   const [bots, setBots] = useState(false);
+  const [dropping, setDropping] = useState(false);
   const armed = named && sceneReady;
   const armedRef = useRef(false);
   armedRef.current = armed;
@@ -452,6 +453,11 @@ export function Overlay() {
 
   useEffect(() => {
     connectSea("Spectator", true);
+  }, []);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setDropping(sea.skybombs.length > 0), 80);
+    return () => window.clearInterval(id);
   }, []);
 
   useEffect(() => {
@@ -562,7 +568,7 @@ export function Overlay() {
   return (
     <div className="overlay">
       {bots ? <BotMenu /> : null}
-      {!started ? (
+      {!started && !dropping ? (
         <div className="scrim">
           <section className="panel">
             <div className="title-mark">

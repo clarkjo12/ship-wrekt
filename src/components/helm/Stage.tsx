@@ -344,9 +344,14 @@ export function ChaseRig() {
       : lobby.seat === "queue"
         ? watchedPeer()
         : null;
+    const bomb = sea.skybombs[0];
     let fov = 42;
     let flying = false;
-    if (watching && "x" in watching) {
+    if (bomb) {
+      eye.set(bomb.x + 64, Math.max(22, bomb.y * 0.55), bomb.z + 48);
+      aim.set(bomb.x, bomb.y, bomb.z);
+      fov = 50;
+    } else if (watching && "x" in watching) {
       const yaw = watching.yaw;
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
@@ -404,12 +409,6 @@ export function ChaseRig() {
       aim.set(ship.x + ship.fx * (8 + speed * 5), surface + 1.2, ship.z + ship.fz * (8 + speed * 5));
       fov += speed * 3.5 + pull * 2.2;
     }
-    }
-    const bomb = sea.skybombs[0];
-    if (bomb && ship.started) {
-      aim.x += (bomb.x - aim.x) * 0.55;
-      aim.y += (Math.max(8, bomb.y * 0.35) - aim.y) * 0.55;
-      aim.z += (bomb.z - aim.z) * 0.55;
     }
     const gap = camera.position.distanceTo(eye);
     const follow = flying ? 2.6 : 2.7;
@@ -835,9 +834,58 @@ function RemoteOrdnance() {
   );
 }
 
+function pixelBombTexture() {
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 16;
+  const pen = canvas.getContext("2d");
+  if (!pen) return null;
+  pen.imageSmoothingEnabled = false;
+  const dot = (x: number, y: number, color: string) => {
+    pen.fillStyle = color;
+    pen.fillRect(x, y, 1, 1);
+  };
+  const body = [
+    "......1111......",
+    ".....111111.....",
+    ".....111111.....",
+    "......1111..2...",
+    ".....11111122...",
+    "....11111111....",
+    "...1111111111...",
+    "...1111111111...",
+    "...1111111111...",
+    "...1111111111...",
+    "....11111111....",
+    ".....111111.....",
+    "......1111......",
+    "................",
+    "................",
+    "................",
+  ];
+  body.forEach((row, y) => {
+    [...row].forEach((cell, x) => {
+      if (cell === "1") dot(x, y, "#14181c");
+      if (cell === "2") dot(x, y, "#ff5a1f");
+    });
+  });
+  dot(6, 6, "#f4f7fb");
+  dot(7, 6, "#f4f7fb");
+  dot(6, 7, "#9aa3ad");
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function SkyBombs() {
-  const refs = useRef<Array<THREE.Group | null>>([]);
-  useFrame(() => {
+  const texture = useMemo(() => pixelBombTexture(), []);
+  const refs = useRef<Array<THREE.Sprite | null>>([]);
+  useFrame(({ camera: view }) => {
     const list = sea.skybombs;
     for (let index = 0; index < refs.current.length; index++) {
       const node = refs.current[index];
@@ -846,34 +894,27 @@ function SkyBombs() {
       node.visible = Boolean(bomb);
       if (!bomb) continue;
       node.position.set(bomb.x, bomb.y, bomb.z);
+      const dist = Math.max(30, view.position.distanceTo(node.position));
+      const size = Math.max(36, dist * 0.28);
+      node.scale.set(size, size, 1);
     }
   });
   return (
     <>
       {[0, 1, 2].map((index) => (
-        <group
+        <sprite
           key={`skybomb-${index}`}
           ref={(node) => {
             refs.current[index] = node;
           }}
           visible={false}
         >
-          <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <capsuleGeometry args={[1.15, 4.8, 6, 12]} />
-            <meshBasicMaterial color="#16191c" toneMapped={false} />
-          </mesh>
-          <mesh position={[0, -3.1, 0]}>
-            <sphereGeometry args={[1.35, 16, 12]} />
-            <meshBasicMaterial color="#fff4cf" toneMapped={false} />
-          </mesh>
-          <sprite position={[0, -3.1, 0]} scale={[7, 7, 1]}>
-            <spriteMaterial color="#fff6d0" transparent opacity={0.95} depthWrite={false} depthTest={false} toneMapped={false} />
-          </sprite>
-          <sprite position={[0, 2.2, 0]} scale={[2.4, 8, 1]}>
-            <spriteMaterial color="#ffb15a" transparent opacity={0.55} depthWrite={false} depthTest={false} toneMapped={false} />
-          </sprite>
-          <pointLight color="#fff1c4" intensity={80} distance={90} decay={2} />
-        </group>
+          {texture ? (
+            <spriteMaterial map={texture} transparent depthWrite={false} depthTest={false} toneMapped={false} />
+          ) : (
+            <spriteMaterial color="#ff5a1f" />
+          )}
+        </sprite>
       ))}
     </>
   );
