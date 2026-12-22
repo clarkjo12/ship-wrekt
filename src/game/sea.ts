@@ -15,6 +15,7 @@ export type SeaShip = {
   speed: number;
   kills?: number;
   score?: number;
+  born?: number;
 };
 
 export type SeaOrdnance = {
@@ -107,6 +108,7 @@ function showShips(list: SeaShip[]) {
     peer.maxHp = 540;
     peer.kills = item.kills ?? peer.kills ?? 0;
     peer.score = item.score ?? peer.score ?? 0;
+    peer.born = item.born ?? peer.born ?? 0;
     const flown = sea.jets.find((jet) => jet.id === item.id);
     pushPose(item.id, {
       name: item.name,

@@ -65,6 +65,7 @@ const feed = [];
 const ledger = openLedger();
 let tick = 0;
 let nextBot = 1;
+let bornSerial = 1;
 let bombFall = 3.4;
 let bombHeight = 640;
 let botDrive = 1;
@@ -133,6 +134,80 @@ function spawnSpot(others) {
   return best;
 }
 
+function clampSea(x, z) {
+  const limit = WORLD_R - 90;
+  const radius = Math.hypot(x, z) || 1;
+  if (radius <= limit) return { x, z };
+  return { x: (x / radius) * limit, z: (z / radius) * limit };
+}
+
+/** The bomb target stays put. Anyone stacked on it, or sitting behind it, steps aside. */
+function clearDebut(target, viewer) {
+  const min = 300;
+  const live = [...ships.values()].filter((ship) => ship.hp > 0 && ship !== target);
+  const vx = target.x - viewer.x;
+  const vz = target.z - viewer.z;
+  const view = Math.hypot(vx, vz) || 1;
+  const nx = vx / view;
+  const nz = vz / view;
+  const px = -nz;
+  const pz = nx;
+  for (const ship of live) {
+    const ox = ship.x - viewer.x;
+    const oz = ship.z - viewer.z;
+    const along = ox * nx + oz * nz;
+    const side = ox * px + oz * pz;
+    if (along > view - 40 && Math.abs(side) < 200) {
+      const sign = side >= 0 ? 1 : -1;
+      const push = 200 - Math.abs(side);
+      ship.x += px * sign * push;
+      ship.z += pz * sign * push;
+    }
+  }
+  for (let pass = 0; pass < 8; pass++) {
+    for (const ship of live) {
+      let dx = ship.x - target.x;
+      let dz = ship.z - target.z;
+      const dist = Math.hypot(dx, dz) || 1;
+      if (dist < min) {
+        ship.x = target.x + (dx / dist) * min;
+        ship.z = target.z + (dz / dist) * min;
+      }
+      let vx = ship.x - viewer.x;
+      let vz = ship.z - viewer.z;
+      const fromYou = Math.hypot(vx, vz) || 1;
+      if (fromYou < min) {
+        ship.x = viewer.x + (vx / fromYou) * min;
+        ship.z = viewer.z + (vz / fromYou) * min;
+      }
+      const held = clampSea(ship.x, ship.z);
+      ship.x = held.x;
+      ship.z = held.z;
+    }
+    for (let i = 0; i < live.length; i++) {
+      for (let j = i + 1; j < live.length; j++) {
+        const a = live[i];
+        const b = live[j];
+        let dx = b.x - a.x;
+        let dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        if (dist >= min) continue;
+        const need = (min - dist) * 0.5;
+        a.x -= (dx / dist) * need;
+        a.z -= (dz / dist) * need;
+        b.x += (dx / dist) * need;
+        b.z += (dz / dist) * need;
+        const ca = clampSea(a.x, a.z);
+        const cb = clampSea(b.x, b.z);
+        a.x = ca.x;
+        a.z = ca.z;
+        b.x = cb.x;
+        b.z = cb.z;
+      }
+    }
+  }
+}
+
 function debutSpot() {
   const bots = [...ships.values()].filter((ship) => ship.bot && ship.hp > 0);
   if (bots.length === 0) return null;
@@ -142,9 +217,9 @@ function debutSpot() {
   const dist = 560;
   const limit = WORLD_R - 90;
   let best = null;
-  let bestGap = -1;
-  for (let i = 0; i < 48; i++) {
-    const ang = (i / 48) * Math.PI * 2;
+  let bestScore = -1;
+  for (let i = 0; i < 96; i++) {
+    const ang = (i / 96) * Math.PI * 2;
     let x = target.x + Math.cos(ang) * dist;
     let z = target.z + Math.sin(ang) * dist;
     const radius = Math.hypot(x, z);
@@ -153,13 +228,25 @@ function debutSpot() {
       z *= limit / radius;
     }
     let gap = Math.hypot(target.x - x, target.z - z);
-    for (const other of others) gap = Math.min(gap, Math.hypot(other.x - x, other.z - z));
-    if (gap > bestGap) {
-      bestGap = gap;
+    let blocked = 0;
+    const vx = target.x - x;
+    const vz = target.z - z;
+    const view = Math.hypot(vx, vz) || 1;
+    for (const other of others) {
+      gap = Math.min(gap, Math.hypot(other.x - x, other.z - z));
+      const along = ((other.x - x) * vx + (other.z - z) * vz) / view;
+      const off = Math.hypot(other.x - x - (vx / view) * along, other.z - z - (vz / view) * along);
+      if (along > view - 40 && off < 180) blocked = 1;
+    }
+    if (gap < 280) continue;
+    const score = gap + (blocked ? 0 : 400);
+    if (score > bestScore) {
+      bestScore = score;
       best = { x, z };
     }
   }
-  const spot = best ?? { x: target.x + dist, z: target.z };
+  const spot = best ?? clampSea(target.x + dist, target.z);
+  clearDebut(target, spot);
   return { x: spot.x, z: spot.z, yaw: Math.atan2(-(target.x - spot.x), -(target.z - spot.z)) };
 }
 
@@ -195,6 +282,7 @@ function makeShip(id, name, bot) {
     credited: false,
     kills: 0,
     score: 0,
+    born: bornSerial++,
   };
 }
 
@@ -832,6 +920,7 @@ function snapshot(human, events = []) {
       speed: ship.speed,
       kills: ship.kills,
       score: ship.score || 0,
+      born: ship.born || 0,
     })),
     torpedoes: torpedoes.map((fish) => ({
       x: fish.x,

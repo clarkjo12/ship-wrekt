@@ -539,13 +539,12 @@ function stepTorpedoes(dt: number, time: number) {
       break;
     }
   }
-  const threat = torpedoes.some(
-    (fish) =>
-      fish.live &&
-      fish.owner !== ship.name &&
-      Math.hypot(fish.x - ship.x, fish.z - ship.z) < 96,
-  );
-  mixTorpedoAlarm(threat, time);
+  const near = (x: number, z: number) => Math.hypot(x - ship.x, z - ship.z) < 96;
+  const localThreat = torpedoes.some((fish) => fish.live && fish.owner !== ship.name && near(fish.x, fish.z));
+  const seaThreat =
+    sea.on &&
+    sea.ordnance.torpedoes.some((fish) => fish.owner !== sea.id && fish.owner !== ship.name && near(fish.x, fish.z));
+  mixTorpedoAlarm(localThreat || seaThreat, time);
 }
 
 function mineOnHull(mine: (typeof mines)[number], px: number, pz: number, fx: number, fz: number, rx: number, rz: number) {
@@ -657,12 +656,12 @@ function paintTag(canvas: HTMLCanvasElement, name: string, ratio: number) {
   const plateH = 88;
   context.beginPath();
   context.roundRect(plateX, plateY, plateW, plateH, 18);
-  context.fillStyle = "rgba(18, 72, 46, 0.9)";
+  context.fillStyle = "rgba(7, 12, 16, 0.78)";
   context.fill();
-  context.strokeStyle = "#7dffb2";
-  context.lineWidth = 6;
+  context.strokeStyle = "rgba(231, 238, 242, 0.85)";
+  context.lineWidth = 3;
   context.stroke();
-  context.fillStyle = "#e9fff2";
+  context.fillStyle = "#e7eef2";
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(name, width / 2, plateY + plateH / 2);
@@ -1160,7 +1159,11 @@ export function Ship() {
           }
           aimNose();
         }
-        if (shot.active && shot.age >= tune.flight) clearFlight();
+        if (shot.active && shot.age >= tune.flight) {
+          ejectPilot(shot.x, shot.y, shot.z);
+          playEject();
+          clearFlight();
+        }
         if (shot.active && controls.gunHeld && shot.gunWait <= 0) {
           shot.gunWait = tune.gunInterval;
           spawnMote(

@@ -82,6 +82,7 @@ type Snap = {
     maxHp: number;
     kills: number;
     score: number;
+    born: number;
   }>;
 };
 
@@ -165,6 +166,7 @@ function readSnap(): Snap {
         maxHp: peer.maxHp,
         kills: peer.kills,
         score: peer.score,
+        born: peer.born,
       };
     }),
   };
@@ -781,47 +783,6 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
         </div>
       ) : (
         <>
-          <div className="hud">
-            <p className="kicker">
-              <Compass size={14} strokeWidth={2} aria-hidden="true" />
-              {snap.flying ? "Aloft" : snap.name}
-            </p>
-            <p className="readout">
-              {snap.flying ? Math.ceil(snap.left).toString() : `${snap.knots < 0 ? "−" : ""}${Math.abs(snap.knots).toFixed(1)}`}
-            </p>
-            <p className="unit">
-              {snap.flying
-                ? "seconds left"
-                : `knots · ${snap.throttle > 0.08 ? "Ahead" : snap.throttle < -0.08 ? "Astern" : "Stop"}`}
-            </p>
-            <p className="meta">
-              {snap.flying
-                ? `Jet ${Math.max(0, snap.jet)} · Space returns`
-                : snap.launch > 0.05
-                  ? `Launch ${snap.launch.toFixed(1)}s`
-                  : snap.mine > 0.05
-                    ? `Mine ${snap.mine.toFixed(1)}s · HDG ${String(Math.round(snap.heading)).padStart(3, "0")}`
-                    : `Mine ready · HDG ${String(Math.round(snap.heading)).padStart(3, "0")}`}
-            </p>
-            <div className="hull" aria-label="Hull">
-              <span
-                className="hull-fill"
-                style={{
-                  transform: `scaleX(${Math.max(0.04, snap.hp / Math.max(1, snap.maxHp))})`,
-                  background: hullColor(snap.hp / Math.max(1, snap.maxHp)),
-                }}
-              />
-            </div>
-            <div className="meter" aria-label="Speed">
-              <span
-                className="meter-fill"
-                style={{ transform: `scaleX(${Math.min(1, Math.abs(snap.knots) / ((16 / 0.65) * 1.94384))})` }}
-              />
-            </div>
-            <div className="rudder" aria-hidden="true">
-              <span className="needle" style={{ transform: `rotate(${(-snap.rudder * 34).toFixed(1)}deg)` }} />
-            </div>
-          </div>
           <aside className="board" aria-label="Out on sea">
             <p className="kicker board-kicker">
               <span>Out on sea</span>
@@ -829,28 +790,49 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
             </p>
             <ul>
               {[
-                { id: "you", name: snap.name, score: snap.killCount, hull: snap.hp / Math.max(1, snap.maxHp), you: true },
+                {
+                  id: "you",
+                  name: snap.name,
+                  score: snap.killCount,
+                  hull: snap.hp / Math.max(1, snap.maxHp),
+                  born: sea.ships.find((item) => item.id === sea.id)?.born ?? 1e9,
+                  you: true,
+                },
                 ...snap.others.map((peer) => ({
                   id: peer.id,
                   name: peer.name,
                   score: peer.kills,
                   hull: peer.hp / Math.max(1, peer.maxHp),
+                  born: peer.born || 1e9,
                   you: false,
                 })),
               ]
-                .sort((a, b) => b.score - a.score)
+                .sort((a, b) => b.score - a.score || a.born - b.born)
                 .map((row) => (
                   <li key={row.id} className={row.you ? "board-you" : undefined}>
-                    <span>{row.name}</span>
-                    <span>{Math.floor(row.score)}</span>
+                    <span className="board-name">
+                      <Compass size={14} strokeWidth={2} aria-hidden="true" />
+                      {row.name}
+                    </span>
+                    <span className="board-score">{Math.floor(row.score)}</span>
                     <span className="board-track" aria-hidden="true">
                       <span
                         style={{
-                          transform: `scaleX(${Math.max(0, Math.min(1, row.hull))})`,
+                          transform: `scaleX(${Math.max(0.04, Math.min(1, row.hull))})`,
                           background: hullColor(row.hull),
                         }}
                       />
                     </span>
+                    {row.you ? (
+                      <div className="meter" aria-label="Speed">
+                        <span
+                          className="meter-fill"
+                          style={{
+                            transform: `scaleX(${Math.min(1, Math.abs(snap.knots) / ((16 / 0.65) * 1.94384))})`,
+                          }}
+                        />
+                      </div>
+                    ) : null}
                   </li>
                 ))}
             </ul>
@@ -970,28 +952,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                 }}
               >
                 <span className="jet-timer-ring" />
-                {snap.flying ? (
-                  <svg className="jet-timer-mark" viewBox="0 0 72 36" aria-hidden="true">
-                    <path
-                      fill="#d7dde4"
-                      stroke="#1a0908"
-                      strokeWidth="1.6"
-                      strokeLinejoin="round"
-                      d="M4 18 16 7h40l12 9v4L56 29H16Z"
-                    />
-                    <path
-                      fill="#b7c2cb"
-                      stroke="#1a0908"
-                      strokeWidth="1.2"
-                      strokeLinejoin="round"
-                      d="M24 20 46 29h10l6-5v-3Z"
-                    />
-                    <rect x="46" y="8" width="9" height="8" rx="1" fill="#8e99a4" stroke="#1a0908" strokeWidth="1.2" />
-                    <path stroke="#1a0908" strokeWidth="1" d="M20 16h18" />
-                  </svg>
-                ) : (
-                  <img className="jet-timer-mark" src="/jet-icon.png" alt="" />
-                )}
+                <img className="jet-timer-mark" src="/jet-icon.png" alt="" />
               </button>
               <div className="helm-row">
                 <div className="dial-col">

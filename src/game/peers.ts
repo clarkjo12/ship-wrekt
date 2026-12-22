@@ -1,6 +1,6 @@
 import { lobby } from "@/game/lobby";
-import { playFire, playMine, playTorpedo } from "@/game/audio";
-import { WORLD_R, bombs, botTune, botLevel, claimSign, flightScale, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, reportJetCrash, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
+import { playEject, playFire, playMine, playTorpedo } from "@/game/audio";
+import { WORLD_R, bombs, botTune, botLevel, claimSign, ejectPilot, flightScale, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, reportJetCrash, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
 import { jetTouchesCarrier } from "@/game/carrier-hit";
 import { waveHeight } from "@/game/waves";
 
@@ -27,6 +27,7 @@ export type RemoteCarrier = {
   maxHp: number;
   kills: number;
   score: number;
+  born: number;
   sunkAge: number;
   launchIn: number;
   torpedoWait: number;
@@ -92,6 +93,7 @@ export const peers: RemoteCarrier[] = [
     maxHp: 540,
     kills: 0,
     score: 0,
+    born: 0,
     sunkAge: 0,
     launchIn: 5,
     torpedoWait: 4,
@@ -125,6 +127,7 @@ export const peers: RemoteCarrier[] = [
     maxHp: 540,
     kills: 0,
     score: 0,
+    born: 0,
     sunkAge: 0,
     launchIn: 8,
     torpedoWait: 7,
@@ -158,6 +161,7 @@ export const peers: RemoteCarrier[] = [
     maxHp: 540,
     kills: 0,
     score: 0,
+    born: 0,
     sunkAge: 0,
     launchIn: 9,
     torpedoWait: 6,
@@ -302,6 +306,8 @@ function stepSorties(dt: number, time: number) {
     if (!sortie.live) continue;
     sortie.age += dt;
     if (sortie.age > tune.flight) {
+      ejectPilot(sortie.x, sortie.y, sortie.z);
+      playEject();
       sortie.live = false;
       peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;

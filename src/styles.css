@@ -526,7 +526,7 @@ a.btn {
   position: absolute;
   top: 16px;
   right: 16px;
-  width: min(13.5rem, calc(100% - 32px));
+  width: min(15rem, calc(100% - 32px));
   margin: 0;
   padding: 10px 12px;
   list-style: none;
@@ -540,16 +540,53 @@ a.btn {
   font-variant-numeric: tabular-nums;
 }
 
+.board ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .board li {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 2px 8px;
-  padding: 4px 0;
-  color: var(--color-muted);
+  gap: 6px 8px;
+  align-items: center;
+  margin: 0;
+  padding: 8px 8px 7px;
+  border: 1px solid rgb(210 230 238 / 16%);
+  border-radius: 12px;
+  background: linear-gradient(145deg, rgb(8 22 32 / 72%), rgb(6 16 24 / 55%));
+  color: #b3c5cb;
 }
 
 .board-you {
   color: var(--color-accent);
+  border-color: rgb(236 244 248 / 92%);
+  box-shadow: 0 0 0 1px rgb(236 244 248 / 42%);
+}
+
+.board-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.board-name svg {
+  flex: none;
+}
+
+.board-score {
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .board-kicker {
@@ -559,7 +596,7 @@ a.btn {
 
 .board-track {
   grid-column: 1 / -1;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
   background: color-mix(in oklab, var(--color-fg) 12%, transparent);
   overflow: hidden;
@@ -571,6 +608,11 @@ a.btn {
   width: 100%;
   transform-origin: left center;
   background: #3dbe6e;
+}
+
+.board .meter {
+  grid-column: 1 / -1;
+  margin-top: 0;
 }
 
 .hull {

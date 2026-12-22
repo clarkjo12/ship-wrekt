@@ -68,6 +68,9 @@ function paintNameCard(
   context.beginPath();
   context.roundRect(plateX, plateY, plateW, plateH, 18);
   context.fill();
+  context.strokeStyle = "rgba(231, 238, 242, 0.85)";
+  context.lineWidth = 3;
+  context.stroke();
   context.fillStyle = ink;
   context.textAlign = "center";
   context.textBaseline = "middle";

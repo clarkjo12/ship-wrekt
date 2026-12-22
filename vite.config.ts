@@ -180,6 +180,18 @@ export default defineConfig(({ command, isPreview }) => ({
     host: "0.0.0.0",
     port: 8080,
     strictPort: true,
+    allowedHosts: true,
+    warmup: {
+      clientFiles: [
+        "./src/components/Overlay.tsx",
+        "./src/components/helm/HelmScene.tsx",
+        "./src/components/helm/Ship.tsx",
+        "./src/components/helm/Ocean.tsx",
+        "./src/components/helm/Peers.tsx",
+        "./src/components/helm/parts.ts",
+        "./src/game/sea.ts",
+      ],
+    },
     proxy: {
       "/sea": { target: "ws://127.0.0.1:8090", ws: true },
       "/health": { target: "http://127.0.0.1:8090" },
@@ -191,6 +203,16 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: { tsconfigPaths: true },
+  optimizeDeps: {
+    include: [
+      "three",
+      "three/addons/utils/BufferGeometryUtils.js",
+      "@react-three/fiber",
+      "@react-three/rapier",
+      "@react-three/drei",
+      "lucide-react",
+    ],
+  },
   plugins: [
     previewPrefixPlugin(),
     pgliteBootstrapPlugin(),
