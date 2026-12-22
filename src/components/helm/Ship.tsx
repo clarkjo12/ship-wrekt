@@ -643,10 +643,7 @@ function paintTag(canvas: HTMLCanvasElement, name: string) {
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.font = "600 54px Arial, sans-serif";
-  context.fillText(name, 256, 48);
-  context.fillStyle = "#b6f5cf";
-  context.font = "500 28px Arial, sans-serif";
-  context.fillText(`CVN-${ship.hull}`, 256, 86);
+  context.fillText(name, 256, 64);
 }
 
 const tagAnchor = new THREE.Vector3();
@@ -1337,7 +1334,10 @@ export function Ship() {
     }
     if (!wreck.sinking) lit.current = false;
     if (ship.started) stepKills(dt);
-    window.__ready = true;
+    if (!window.__ready) {
+      window.__ready = true;
+      window.dispatchEvent(new Event("keel-ready"));
+    }
   });
 
   const mat = model.materials;

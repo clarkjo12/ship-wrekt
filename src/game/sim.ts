@@ -135,14 +135,15 @@ export function savePlayerName(name: string, hull = ship.hull) {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("keel-sign"));
 }
 
-ship.name = "Alpha-100";
-ship.hull = "100";
+ship.name = "";
+ship.hull = "";
 
 /** Call from the browser after the first paint so the saved name does not break hydration. */
 export function adoptPlayerSign() {
   const rolled = claimSign("you");
   ship.name = rolled.name;
   ship.hull = rolled.hull;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("keel-sign"));
   return rolled;
 }
 

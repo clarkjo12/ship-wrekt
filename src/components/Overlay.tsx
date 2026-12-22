@@ -9,6 +9,7 @@ import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign
 import { Online } from "@/components/Online";
 import { lobby } from "@/game/lobby";
 import { peers, sorties } from "@/game/peers";
+import logo from "@/assets/ship-wrekt-logo.png";
 
 type Snap = {
   knots: number;
@@ -381,25 +382,40 @@ function signParts(full: string, hull: string) {
   const cut = full.lastIndexOf("-");
   const word = (cut > 0 ? full.slice(0, cut) : full).replace(/-/g, "").slice(0, 12);
   const code = (cut > 0 ? full.slice(cut + 1) : hull).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3);
-  return { word: word || "Alpha", code: code || "100" };
+  return { word, code };
 }
 
 export function Overlay() {
   const [started, setStarted] = useState(() => ship.started);
   const [best, setBest] = useState(0);
-  const opened = signParts(ship.name, ship.hull);
-  const [word, setWord] = useState(opened.word);
-  const [code, setCode] = useState(opened.code);
+  const [word, setWord] = useState("");
+  const [code, setCode] = useState("");
+  const [named, setNamed] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
   const [snap, setSnap] = useState<Snap>(() => readSnap());
   const [debug, setDebug] = useState(false);
   const [stats, setStats] = useState(false);
   const [lights, setLights] = useState(false);
+  const armed = named && sceneReady;
+  const armedRef = useRef(false);
+  armedRef.current = armed;
 
   useEffect(() => {
     const rolled = adoptPlayerSign();
     const parts = signParts(rolled.name, rolled.hull);
     setWord(parts.word);
     setCode(parts.code);
+    setNamed(true);
+  }, []);
+
+  useEffect(() => {
+    if (window.__ready) {
+      setSceneReady(true);
+      return;
+    }
+    const sync = () => setSceneReady(true);
+    window.addEventListener("keel-ready", sync);
+    return () => window.removeEventListener("keel-ready", sync);
   }, []);
 
   useEffect(() => {
@@ -448,6 +464,7 @@ export function Overlay() {
   };
 
   const begin = () => {
+    if (!armedRef.current) return;
     const call = word.trim().replace(/-/g, "").slice(0, 12) || "Alpha";
     const mark = code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "100";
     ship.name = `${call}-${mark}`;
@@ -494,7 +511,44 @@ export function Overlay() {
       {!started ? (
         <div className="scrim">
           <section className="panel">
-            <h1 className="title title-mark">Ship-Wrekt</h1>
+            <div className="title-mark">
+              <div className="title-group">
+                <div className="title-slot">
+                  <h1 className="title">
+                    <img className="title-logo" src={logo} alt="Ship-Wrekt" />
+                  </h1>
+                </div>
+                <svg className="title-squiggle" viewBox="0 0 410 48" preserveAspectRatio="none" aria-hidden="true">
+                <path
+                  d="M 9.6 8 L 18.6 10.1 L 28.4 11.4 L 37.7 11.4 L 48.5 11.5 L 56.7 10.5 L 67.7 8.7 L 74.4 7.9 L 86.2 8.4 L 96.1 9 L 102.7 8.5 L 109.5 8.2 L 117.3 7.2 L 126.4 5.4 L 137.5 4.1 L 147.5 3.4 L 157.7 2.9 L 165.7 2.7 L 177.7 3.7 L 188.1 5.3 L 195.8 6 L 202.7 6 L 211.4 6.6 L 220.1 7.7 L 231.2 9.5 L 238.9 9.5 L 248 10.3 L 256.6 11.8 L 266.6 11.7 L 274.6 12 L 282.9 11.1 L 293.6 11.4 L 301.4 10.6 L 308.3 9 L 315.7 8.5 L 324.7 8.2 L 335.2 7.2 L 345.3 5.7 L 354.1 3.8 L 362.1 2 L 373 2 L 384.4 1.6 L 393 0.9 L 403.1 1.4"
+                  fill="none"
+                  stroke="#dcdde1"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <path
+                  d="M 9.6 20 L 18.6 22.1 L 28.4 23.4 L 37.7 23.4 L 48.5 23.5 L 56.7 22.5 L 67.7 20.7 L 74.4 19.9 L 86.2 20.4 L 96.1 21 L 102.7 20.5 L 109.5 20.2 L 117.3 19.2 L 126.4 17.4 L 137.5 16.1 L 147.5 15.4 L 157.7 14.9 L 165.7 14.7 L 177.7 15.7 L 188.1 17.3 L 195.8 18 L 202.7 18 L 211.4 18.6 L 220.1 19.7 L 231.2 21.5 L 238.9 21.5 L 248 22.3 L 256.6 23.8 L 266.6 23.7 L 274.6 24 L 282.9 23.1 L 293.6 23.4 L 301.4 22.6 L 308.3 21 L 315.7 20.5 L 324.7 20.2 L 335.2 19.2 L 345.3 17.7 L 354.1 15.8 L 362.1 14 L 373 14 L 384.4 13.6 L 393 12.9 L 403.1 13.4"
+                  fill="none"
+                  stroke="#dcdde1"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <path
+                  d="M 9.6 32 L 18.6 34.1 L 28.4 35.4 L 37.7 35.4 L 48.5 35.5 L 56.7 34.5 L 67.7 32.7 L 74.4 31.9 L 86.2 32.4 L 96.1 33 L 102.7 32.5 L 109.5 32.2 L 117.3 31.2 L 126.4 29.4 L 137.5 28.1 L 147.5 27.4 L 157.7 26.9 L 165.7 26.7 L 177.7 27.7 L 188.1 29.3 L 195.8 30 L 202.7 30 L 211.4 30.6 L 220.1 31.7 L 231.2 33.5 L 238.9 33.5 L 248 34.3 L 256.6 35.8 L 266.6 35.7 L 274.6 36 L 282.9 35.1 L 293.6 35.4 L 301.4 34.6 L 308.3 33 L 315.7 32.5 L 324.7 32.2 L 335.2 31.2 L 345.3 29.7 L 354.1 27.8 L 362.1 26 L 373 26 L 384.4 25.6 L 393 24.9 L 403.1 25.4"
+                  fill="none"
+                  stroke="#dcdde1"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </svg>
+              </div>
+            </div>
             <div className="name-block">
               <label className="field-label name-label-word" htmlFor="ship-word">
                 Ship name
@@ -502,9 +556,11 @@ export function Overlay() {
               <span className="name-label-dash" aria-hidden="true">
                 -
               </span>
-              <label className="field-label name-label-code" htmlFor="ship-code">
-                CVN
-              </label>
+              <div className="name-side">
+                <label className="field-label name-label-code" htmlFor="ship-code">
+                  CVN
+                </label>
+              </div>
               <input
                 id="ship-word"
                 className="field name-word"
@@ -522,23 +578,24 @@ export function Overlay() {
               <span className="name-dash" aria-hidden="true">
                 -
               </span>
-              <div className="name-code-row">
-                  <input
-                    id="ship-code"
-                    className="field name-code"
-                    value={code}
-                    maxLength={3}
-                    autoComplete="off"
-                    spellCheck={false}
-                    onChange={(event) =>
-                      setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3))
-                    }
-                    onKeyDown={(event) => {
-                      if (event.key !== "Enter") return;
-                      event.preventDefault();
-                      begin();
-                    }}
-                  />
+              <div className="name-side">
+                <input
+                  id="ship-code"
+                  className="field name-code"
+                  value={code}
+                  maxLength={3}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) =>
+                    setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3))
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter") return;
+                    event.preventDefault();
+                    begin();
+                  }}
+                />
+                <div className="name-roll-slot">
                   <button
                     type="button"
                     className="btn btn-ghost name-roll"
@@ -550,11 +607,13 @@ export function Overlay() {
                   >
                     Random
                   </button>
+                </div>
               </div>
             </div>
             <button
               type="button"
               className="btn btn-primary play-btn"
+              disabled={!armed}
               onPointerDown={(event) => {
                 event.stopPropagation();
                 begin();

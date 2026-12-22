@@ -10,7 +10,7 @@ import { HullBar, HullFire } from "@/components/helm/Stage";
 
 const tagAnchor = new THREE.Vector3();
 
-function repaintTag(tag: THREE.Sprite, name: string, hull: string) {
+function repaintTag(tag: THREE.Sprite, name: string, _hull: string) {
   const canvas = tag.material.map?.image as HTMLCanvasElement | undefined;
   const context = canvas?.getContext("2d");
   if (!canvas || !context) return;
@@ -23,10 +23,7 @@ function repaintTag(tag: THREE.Sprite, name: string, hull: string) {
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.font = "600 54px Arial, sans-serif";
-  context.fillText(name, 256, 48);
-  context.fillStyle = "#9eb0ba";
-  context.font = "500 28px Arial, sans-serif";
-  context.fillText(`CVN-${hull}`, 256, 86);
+  context.fillText(name, 256, 64);
   if (tag.material.map) tag.material.map.needsUpdate = true;
 }
 
@@ -46,7 +43,7 @@ function repaintStern(material: THREE.MeshStandardMaterial, name: string, hull: 
   if (material.map) material.map.needsUpdate = true;
 }
 
-function nameSprite(name: string, hull: string) {
+function nameSprite(name: string, _hull: string) {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 128;
@@ -61,10 +58,7 @@ function nameSprite(name: string, hull: string) {
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.font = "600 54px Arial, sans-serif";
-  context.fillText(name, 256, 48);
-  context.fillStyle = "#9eb0ba";
-  context.font = "500 28px Arial, sans-serif";
-  context.fillText(`CVN-${hull}`, 256, 86);
+  context.fillText(name, 256, 64);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.SpriteMaterial({

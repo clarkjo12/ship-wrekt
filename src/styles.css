@@ -138,8 +138,44 @@
 }
 
 .title-mark {
-  padding-bottom: 10px;
-  border-bottom: 1px solid #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  margin-top: 8px;
+  min-height: 7.1rem;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.title-group {
+  width: 86%;
+  align-self: center;
+}
+
+.title-squiggle {
+  display: block;
+  width: calc(100% + 22px);
+  height: 24px;
+  margin-top: -12px;
+  margin-left: -11px;
+}
+
+.title-slot {
+  width: 100%;
+  text-align: center;
+}
+
+.title-slot .title {
+  margin: 0;
+  display: flex;
+  justify-content: center;
+}
+
+.title-logo {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .title {
@@ -169,12 +205,15 @@
 }
 
 .name-block {
-  --hull-w: calc(3ch + 0.24em + 4px + 0.55rem);
+  --hull-w: calc(4.5ch + 0.36em + 4px + 0.55rem);
   display: grid;
-  grid-template-columns: minmax(0, 2fr) auto minmax(0, 3fr);
+  grid-template-columns: minmax(0, 1fr) 1.35rem minmax(0, 1fr);
   grid-template-rows: auto 48px;
-  margin-top: 16px;
+  row-gap: 4px;
+  align-items: center;
+  margin-top: 2px;
   position: relative;
+  font-size: 1.5rem;
 }
 
 .name-block::before {
@@ -185,7 +224,7 @@
   bottom: 0;
   box-sizing: border-box;
   height: 48px;
-  width: calc((100% - 1.35rem) * 0.4 + 1.35rem + var(--hull-w));
+  width: calc((100% - 1.35rem) / 2 + 1.35rem + var(--hull-w));
   border: 1px solid var(--color-border);
   border-radius: var(--radius-control);
   background: var(--color-bg);
@@ -193,7 +232,14 @@
 }
 
 .name-block .field-label {
-  margin: 0 0 8px;
+  margin: 0;
+}
+
+.name-side {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
 }
 
 .name-label-word {
@@ -203,7 +249,7 @@
 
 .name-label-code {
   width: var(--hull-w);
-  justify-self: start;
+  flex: none;
   text-align: center;
 }
 
@@ -213,13 +259,14 @@
   align-items: center;
   justify-content: center;
   width: 1.35rem;
+  margin: 0;
+  line-height: 1;
+  font-weight: 700;
 }
 
 .name-label-dash {
-  margin: 0 0 8px;
   color: var(--color-fg);
-  font-weight: 700;
-  line-height: 1;
+  font-size: 0.75rem;
 }
 
 .name-block .field {
@@ -232,6 +279,8 @@
   border-radius: var(--radius-control);
   background: transparent;
   box-shadow: none;
+  font-size: 1.5rem;
+  font-weight: 700;
 }
 
 .name-block .field:focus,
@@ -264,21 +313,26 @@
   background: transparent;
   border: 0;
   color: var(--color-fg);
-  font-weight: 700;
+  font-size: 1.5rem;
 }
 
-.name-code-row {
+.name-roll-slot {
   display: flex;
-  align-items: stretch;
-  gap: 10px;
-  min-width: 0;
+  flex: 1;
+  align-items: flex-end;
+  justify-content: flex-start;
+  height: 48px;
+  padding-left: 16px;
 }
 
-.name-roll {
-  margin-left: auto;
-  min-height: 48px;
-  padding: 0 14px;
-  white-space: nowrap;
+.name-roll-slot .name-roll {
+  min-height: 34px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+  border-color: color-mix(in oklab, var(--color-accent) 50%, black);
+  background: #0e141a;
+  color: #e8eaed;
 }
 
 .field {
@@ -374,6 +428,12 @@ a.btn {
 
 .play-btn {
   margin-top: 16px;
+}
+
+.play-btn:disabled {
+  opacity: 0.38;
+  filter: saturate(0.2);
+  cursor: default;
 }
 
 .hud {
