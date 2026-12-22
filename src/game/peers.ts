@@ -266,7 +266,7 @@ function sortieStrike(sortie: Sortie, dt: number, time: number, ownerId: string)
 }
 
 function stepSorties(dt: number, time: number) {
-  if (ship.started && (run.falling || run.over)) return;
+  if (!ship.started || run.falling || run.over) return;
   for (let index = 0; index < peers.length; index++) {
     const peer = peers[index];
     const sortie = sorties[index];

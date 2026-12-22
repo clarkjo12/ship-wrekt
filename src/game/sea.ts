@@ -497,16 +497,15 @@ function sendInput(ws: WebSocket, forced = false) {
 }
 
 let wantDeploy: string | null = null;
+let reconnects = 0;
+let reconnectTimer = 0;
 
 export function connectSea(name: string, watch = false) {
   if (socket && socket.readyState !== WebSocket.CLOSED) return;
   const ws = new WebSocket(socketUrl());
   socket = ws;
   const fail = window.setTimeout(() => {
-    if (!sea.on) {
-      ws.close();
-      socket = null;
-    }
+    if (!sea.on) ws.close();
   }, 2000);
   const hello = () => {
     window.clearTimeout(fail);
@@ -521,7 +520,10 @@ export function connectSea(name: string, watch = false) {
   ws.onmessage = (event) => {
     try {
       const data = JSON.parse(String(event.data)) as { t?: string };
-      if (data.t === "welcome" || data.t === "world") applyWorld(data as never);
+      if (data.t === "welcome" || data.t === "world") {
+        reconnects = 0;
+        applyWorld(data as never);
+      }
     } catch {
       /* ignore */
     }
@@ -530,11 +532,22 @@ export function connectSea(name: string, watch = false) {
     window.clearTimeout(fail);
     if (socket === ws) socket = null;
     sea.on = false;
+    for (const peer of peers) {
+      if (!peer.fromServer) continue;
+      peer.fromServer = false;
+      peer.humanId = "";
+    }
+    if (reconnects >= 6) return;
+    reconnects += 1;
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = window.setTimeout(() => connectSea(name, watch), 400);
   };
-  timer = window.setInterval(() => {
-    if (!sea.on || ws.readyState !== WebSocket.OPEN) return;
-    sendInput(ws);
-  }, 16);
+  if (!timer) {
+    timer = window.setInterval(() => {
+      if (!sea.on || !socket || socket.readyState !== WebSocket.OPEN) return;
+      sendInput(socket);
+    }, 16);
+  }
 }
 
 export function deploySea(name: string) {
