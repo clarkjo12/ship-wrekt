@@ -3,9 +3,10 @@ import { Compass } from "lucide-react";
 import { startEngine } from "@/game/audio";
 import { skyHold } from "@/game/sky";
 import { glow } from "@/game/glow";
-import { acknowledgeHeld, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
+import { acknowledgeHeld, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
 import { installCrashLog, perf, perfLines } from "@/game/perf";
-import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, killNotes, planeNotes, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
+import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, botTune, killNotes, planeNotes, requestAtom, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
+import { connectSea, deploySea } from "@/game/sea";
 import { Online } from "@/components/Online";
 import { lobby } from "@/game/lobby";
 import { peers, sorties } from "@/game/peers";
@@ -368,6 +369,41 @@ function LightMenu() {
   );
 }
 
+function BotMenu() {
+  const [, bump] = useState(0);
+  const rows: Array<{ label: string; key: keyof typeof botTune; min: number; max: number; step: number }> = [
+    { label: "Aggression", key: "nerve", min: 0.35, max: 2.5, step: 0.05 },
+    { label: "Drive", key: "drive", min: 0.35, max: 2, step: 0.05 },
+    { label: "Aim", key: "aim", min: 0.25, max: 2.5, step: 0.05 },
+    { label: "Bomb fall", key: "fall", min: 0.6, max: 12, step: 0.1 },
+  ];
+  return (
+    <aside className="debug-card">
+      <p className="debug-title">Bots · 8 hides</p>
+      {rows.map((row) => (
+        <label key={row.key} className="debug-row">
+          <span>{row.label}</span>
+          <span>{botTune[row.key].toFixed(2)}</span>
+          <input
+            type="range"
+            min={row.min}
+            max={row.max}
+            step={row.step}
+            value={botTune[row.key]}
+            onInput={(event) => {
+              botTune[row.key] = Number(event.currentTarget.value);
+              bump((n) => n + 1);
+            }}
+          />
+        </label>
+      ))}
+      <button type="button" className="btn btn-ghost debug-reset" onClick={() => requestAtom()}>
+        Drop atom bomb
+      </button>
+    </aside>
+  );
+}
+
 function clock(seconds: number) {
   const safe = Math.max(0, seconds);
   const mins = Math.floor(safe / 60);
@@ -401,6 +437,7 @@ export function Overlay() {
   const [debug, setDebug] = useState(false);
   const [stats, setStats] = useState(false);
   const [lights, setLights] = useState(false);
+  const [bots, setBots] = useState(false);
   const armed = named && sceneReady;
   const armedRef = useRef(false);
   armedRef.current = armed;
@@ -411,6 +448,10 @@ export function Overlay() {
     setWord(parts.word);
     setCode(parts.code);
     setNamed(true);
+  }, []);
+
+  useEffect(() => {
+    connectSea("Spectator", true);
   }, []);
 
   useEffect(() => {
@@ -433,6 +474,12 @@ export function Overlay() {
     const sync = () => setLights(lightsOpen);
     window.addEventListener("keel-lights", sync);
     return () => window.removeEventListener("keel-lights", sync);
+  }, []);
+
+  useEffect(() => {
+    const sync = () => setBots(botsOpen);
+    window.addEventListener("keel-bots", sync);
+    return () => window.removeEventListener("keel-bots", sync);
   }, []);
 
   useEffect(() => {
@@ -474,7 +521,8 @@ export function Overlay() {
     const mark = code.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3) || "100";
     ship.name = `${call}-${mark}`;
     ship.hull = mark;
-    ship.pendingDrop = true;
+    const placed = deploySea(ship.name);
+    ship.pendingDrop = !placed;
     ship.started = true;
     setStarted(true);
     try {
@@ -513,6 +561,7 @@ export function Overlay() {
 
   return (
     <div className="overlay">
+      {bots ? <BotMenu /> : null}
       {!started ? (
         <div className="scrim">
           <section className="panel">

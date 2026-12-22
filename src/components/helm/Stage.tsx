@@ -4,12 +4,12 @@ import { BallCollider, CuboidCollider, RigidBody, type RapierRigidBody } from "@
 import * as THREE from "three";
 import { lobby } from "@/game/lobby";
 import { watchedPeer } from "@/game/peers";
-import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune } from "@/game/sim";
+import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune, blooms } from "@/game/sim";
 import { skyAngle } from "@/game/sky";
 import { waveHeight } from "@/game/waves";
 import { Lamp, Phantom, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
-import { sea } from "@/game/sea";
+import { sea, type SeaShip } from "@/game/sea";
 
 const eye = new THREE.Vector3();
 const aim = new THREE.Vector3();
@@ -335,18 +335,31 @@ export function ChaseRig() {
     const want = ship.boosting ? 1 : 0;
     boostCam.current += (want - boostCam.current) * Math.min(1, dt * 2.4);
     const pull = boostCam.current;
-    const watching = lobby.seat === "queue" ? watchedPeer() : null;
+    const watching = !ship.started
+      ? sea.ships.reduce<SeaShip | null>((best, item) => {
+          if (item.hp <= 0 || item.id === sea.id) return best;
+          if (!best || item.hp > best.hp) return item;
+          return best;
+        }, null)
+      : lobby.seat === "queue"
+        ? watchedPeer()
+        : null;
     let fov = 42;
     let flying = false;
-    if (watching) {
+    if (watching && "x" in watching) {
       const yaw = watching.yaw;
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
-      const rx = Math.cos(yaw);
-      const rz = -Math.sin(yaw);
-      const follow = 61;
-      eye.set(watching.x - fx * follow + rx * 4.5, 24, watching.z - fz * follow + rz * 4.5);
-      aim.set(watching.x + fx * 8, 2, watching.z + fz * 8);
+      const follow = ship.started ? 61 : 96;
+      const height = ship.started ? 24 : 42;
+      eye.set(watching.x - fx * follow, height, watching.z - fz * follow);
+      aim.set(watching.x + fx * 18, ship.started ? 2 : 6, watching.z + fz * 18);
+      fov = ship.started ? 42 : 52;
+    } else if (!ship.started) {
+      const t = performance.now() * 0.00008;
+      eye.set(Math.sin(t) * 220, 58, Math.cos(t) * 220);
+      aim.set(0, 2, 0);
+      fov = 54;
     } else {
       quat.set(ship.qx, ship.qy, ship.qz, ship.qw);
       fov = ship.bridge ? 52 : 40;
@@ -391,6 +404,12 @@ export function ChaseRig() {
       aim.set(ship.x + ship.fx * (8 + speed * 5), surface + 1.2, ship.z + ship.fz * (8 + speed * 5));
       fov += speed * 3.5 + pull * 2.2;
     }
+    }
+    const bomb = sea.skybombs[0];
+    if (bomb && ship.started) {
+      aim.x += (bomb.x - aim.x) * 0.55;
+      aim.y += (Math.max(8, bomb.y * 0.35) - aim.y) * 0.55;
+      aim.z += (bomb.z - aim.z) * 0.55;
     }
     const gap = camera.position.distanceTo(eye);
     const follow = flying ? 2.6 : 2.7;
@@ -838,19 +857,95 @@ function SkyBombs() {
             refs.current[index] = node;
           }}
           visible={false}
-          scale={6.2}
+        >
+          <mesh rotation={[Math.PI / 2, 0, 0]}>
+            <capsuleGeometry args={[1.15, 4.8, 6, 12]} />
+            <meshBasicMaterial color="#16191c" toneMapped={false} />
+          </mesh>
+          <mesh position={[0, -3.1, 0]}>
+            <sphereGeometry args={[1.35, 16, 12]} />
+            <meshBasicMaterial color="#fff4cf" toneMapped={false} />
+          </mesh>
+          <sprite position={[0, -3.1, 0]} scale={[7, 7, 1]}>
+            <spriteMaterial color="#fff6d0" transparent opacity={0.95} depthWrite={false} depthTest={false} toneMapped={false} />
+          </sprite>
+          <sprite position={[0, 2.2, 0]} scale={[2.4, 8, 1]}>
+            <spriteMaterial color="#ffb15a" transparent opacity={0.55} depthWrite={false} depthTest={false} toneMapped={false} />
+          </sprite>
+          <pointLight color="#fff1c4" intensity={80} distance={90} decay={2} />
+        </group>
+      ))}
+    </>
+  );
+}
+
+function MushroomClouds() {
+  const refs = useRef<Array<THREE.Group | null>>([]);
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    for (const bloom of blooms) bloom.age += dt;
+    for (let index = blooms.length - 1; index >= 0; index--) {
+      const bloom = blooms[index];
+      if (bloom && bloom.age > 4.4) blooms.splice(index, 1);
+    }
+    for (let index = 0; index < refs.current.length; index++) {
+      const node = refs.current[index];
+      const bloom = blooms[index];
+      if (!node) continue;
+      node.visible = Boolean(bloom);
+      if (!bloom) continue;
+      node.position.set(bloom.x, 0, bloom.z);
+      const t = bloom.age;
+      const flash = node.children[0] as THREE.Mesh;
+      const stem = node.children[1] as THREE.Mesh;
+      const cap = node.children[2] as THREE.Mesh;
+      const ring = node.children[3] as THREE.Mesh;
+      const flashMat = flash.material as THREE.MeshBasicMaterial;
+      const stemMat = stem.material as THREE.MeshBasicMaterial;
+      const capMat = cap.material as THREE.MeshBasicMaterial;
+      const ringMat = ring.material as THREE.MeshBasicMaterial;
+      const flashLeft = Math.max(0, 1 - t / 0.4);
+      flash.visible = flashLeft > 0.02;
+      flash.scale.setScalar(10 + t * 80);
+      flashMat.opacity = flashLeft * 0.9;
+      const height = Math.min(34, t * 20);
+      stem.scale.set(1 + t * 0.35, Math.max(0.2, height), 1 + t * 0.35);
+      stem.position.y = height * 0.5;
+      stemMat.opacity = Math.max(0, 0.92 - t / 4.6);
+      const spread = Math.max(0, Math.min(1, (t - 0.2) / 0.7));
+      cap.position.y = Math.max(4, height * 0.94);
+      cap.scale.set(5 + spread * 20, 2.4 + spread * 3.5, 5 + spread * 20);
+      capMat.opacity = Math.max(0, 0.9 - Math.max(0, t - 2.2) / 2);
+      ring.scale.setScalar(1 + t * 34);
+      ringMat.opacity = Math.max(0, 0.6 - t / 2.1);
+    }
+  });
+  return (
+    <>
+      {[0, 1, 2].map((index) => (
+        <group
+          key={`bloom-${index}`}
+          ref={(node) => {
+            refs.current[index] = node;
+          }}
+          visible={false}
         >
           <mesh>
-            <sphereGeometry args={[0.72, 16, 12]} />
-            <meshBasicMaterial color="#14181c" toneMapped={false} />
+            <sphereGeometry args={[1, 16, 12]} />
+            <meshBasicMaterial color="#fff6d8" transparent opacity={0} depthWrite={false} toneMapped={false} />
           </mesh>
-          <mesh position={[0, -0.55, 0]}>
-            <sphereGeometry args={[0.22, 10, 8]} />
-            <meshBasicMaterial color="#ff2a2a" toneMapped={false} />
+          <mesh>
+            <cylinderGeometry args={[2.4, 4.2, 1, 16]} />
+            <meshBasicMaterial color="#f7f1e4" transparent opacity={0.9} depthWrite={false} toneMapped={false} />
           </mesh>
-          <sprite position={[0, -0.55, 0]} scale={[1.4, 1.4, 1]}>
-            <spriteMaterial color="#ff2a2a" transparent opacity={0.9} depthWrite={false} depthTest={false} toneMapped={false} />
-          </sprite>
+          <mesh>
+            <sphereGeometry args={[1, 18, 12]} />
+            <meshBasicMaterial color="#ff9a3c" transparent opacity={0.88} depthWrite={false} toneMapped={false} />
+          </mesh>
+          <mesh rotation-x={-Math.PI / 2}>
+            <ringGeometry args={[0.85, 1.2, 32]} />
+            <meshBasicMaterial color="#fff1c4" transparent opacity={0.55} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+          </mesh>
         </group>
       ))}
     </>
@@ -873,6 +968,7 @@ export function Seascape() {
       <Flyer />
       <Ordnance />
       <SkyBombs />
+      <MushroomClouds />
       <RemoteOrdnance />
     </>
   );

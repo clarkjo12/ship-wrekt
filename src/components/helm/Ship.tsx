@@ -970,16 +970,23 @@ export function Ship() {
       rb.applyTorqueImpulse({ x: torque.x * dt, y: 0, z: torque.z * dt }, true);
     }
 
+    if (!ship.started) {
+      rb.setTranslation({ x: 0, y: -80, z: 0 }, true);
+      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
+      ship.throttle = 0;
+      ship.rudder = 0;
+      if (!window.__ready) {
+        window.__ready = true;
+        window.dispatchEvent(new Event("keel-ready"));
+      }
+      return;
+    }
+
     if (!run.falling && !wreck.sinking && py < -4) {
       rb.setTranslation({ x: px, y: 1.6, z: pz }, true);
       rb.setLinvel({ x: vx, y: 0, z: vz }, true);
       rb.setAngvel({ x: 0, y: ay, z: 0 }, true);
-    }
-
-    if (!ship.started && py < 0) {
-      rb.setTranslation({ x: 0, y: 1.6, z: 0 }, true);
-      rb.setLinvel({ x: 0, y: 0, z: 0 }, true);
-      rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
     }
 
     let respawned = false;

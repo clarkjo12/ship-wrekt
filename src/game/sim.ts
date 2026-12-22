@@ -630,6 +630,33 @@ export const rounds = pool(96);
 export const bombs = pool(6);
 export const splashes = pool(12);
 
+export type Bloom = { x: number; z: number; age: number };
+export const blooms: Bloom[] = [];
+
+export function spawnMushroom(x: number, z: number) {
+  blooms.push({ x, z, age: 0 });
+  if (blooms.length > 3) blooms.shift();
+}
+
+export const botTune = {
+  drive: 1,
+  aim: 1,
+  nerve: 1,
+  fall: 3.4,
+};
+
+let atomQueued = false;
+
+export function requestAtom() {
+  atomQueued = true;
+}
+
+export function takeAtom() {
+  const queued = atomQueued;
+  atomQueued = false;
+  return queued;
+}
+
 export function spawnMote(
   list: Mote[],
   x: number,

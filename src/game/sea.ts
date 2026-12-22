@@ -2,7 +2,7 @@ import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, splashes, tune, wreck, dropRaft } from "@/game/sim";
+import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, splashes, tune, wreck, dropRaft, botTune, takeAtom } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -52,7 +52,7 @@ export const sea = {
   on: false,
   id: "",
   tick: 0,
-  seat: "play" as "play" | "queue",
+  seat: "play" as "play" | "queue" | "watch",
   ahead: 0,
   ships: [] as SeaShip[],
   jets: [] as SeaJet[],
@@ -346,6 +346,7 @@ function rememberShare(items: SeaEvent[] | undefined) {
       const x = item.x ?? 0;
       const z = item.z ?? 0;
       dropRaft(x, z);
+      spawnMushroom(x, z);
       spawnMote(splashes, x, 2.6, z, 0, 9, 0, 1.8);
       spawnMote(splashes, x, 1.4, z, 5, 3, -3, 1.3);
       spawnMote(splashes, x, 1.4, z, -4, 4, 4, 1.3);
@@ -411,7 +412,7 @@ export function grantPack(fraction = 0.33) {
 function applyWorld(data: {
   id?: string;
   tick?: number;
-  seat?: "play" | "queue";
+  seat?: "play" | "queue" | "watch";
   ahead?: number;
   kills?: number;
   feed?: Array<{ id: number; killer: string; victim: string }>;
@@ -424,7 +425,7 @@ function applyWorld(data: {
 }) {
   if (data.id) sea.id = data.id;
   if (typeof data.tick === "number") sea.tick = data.tick;
-  sea.seat = data.seat === "queue" ? "queue" : "play";
+  sea.seat = data.seat === "queue" || data.seat === "watch" ? data.seat : "play";
   sea.ahead = data.ahead ?? 0;
   sea.ships = data.ships ?? [];
   sea.jets = data.jets ?? [];
@@ -434,7 +435,7 @@ function applyWorld(data: {
     mines: data.mines ?? [],
   };
   sea.on = true;
-  lobby.seat = "play";
+  lobby.seat = sea.seat === "watch" ? "queue" : sea.seat;
   lobby.ahead = sea.ahead;
   lobby.selfId = sea.id;
   lobby.players = sea.ships.map((item) => ({ id: item.id, name: item.name }));
@@ -446,7 +447,7 @@ function applyWorld(data: {
   rememberShare(data.events);
   showShips(sea.ships);
   const me = sea.ships.find((item) => item.id === sea.id);
-  if (me) {
+  if (me && ship.started) {
     if (me.name) ship.name = me.name;
     paintHp(me.hp, me.x, me.z);
     if (typeof data.kills === "number") run.kills = data.kills;
@@ -484,13 +485,20 @@ function sendInput(ws: WebSocket, forced = false) {
       mine: controls?.bombHeld ?? false,
       torpedo: controls?.torpedoHeld ?? false,
       crashRounds: tune.crashRounds,
+      bombFall: botTune.fall,
+      botDrive: botTune.drive,
+      botAim: botTune.aim,
+      botNerve: botTune.nerve,
+      atom: takeAtom(),
       heal: healQueue.shift() || "",
       plane,
     }),
   );
 }
 
-export function connectSea(name: string) {
+let wantDeploy: string | null = null;
+
+export function connectSea(name: string, watch = false) {
   if (socket && socket.readyState !== WebSocket.CLOSED) return;
   const ws = new WebSocket(socketUrl());
   socket = ws;
@@ -500,10 +508,16 @@ export function connectSea(name: string) {
       socket = null;
     }
   }, 2000);
-  ws.onopen = () => {
+  const hello = () => {
     window.clearTimeout(fail);
-    ws.send(JSON.stringify({ t: "hello", name }));
+    if (wantDeploy) {
+      ws.send(JSON.stringify({ t: "deploy", name: wantDeploy }));
+      wantDeploy = null;
+      return;
+    }
+    ws.send(JSON.stringify({ t: "hello", name, watch }));
   };
+  ws.onopen = hello;
   ws.onmessage = (event) => {
     try {
       const data = JSON.parse(String(event.data)) as { t?: string };
@@ -521,6 +535,17 @@ export function connectSea(name: string) {
     if (!sea.on || ws.readyState !== WebSocket.OPEN) return;
     sendInput(ws);
   }, 16);
+}
+
+export function deploySea(name: string) {
+  wantDeploy = name;
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ t: "deploy", name }));
+    wantDeploy = null;
+    return true;
+  }
+  if (!socket) connectSea(name, false);
+  return false;
 }
 
 export function selfShip() {

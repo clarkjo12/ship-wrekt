@@ -9,6 +9,7 @@ let resetQueued = false;
 export let debugOpen = false;
 export let statsOpen = false;
 export let lightsOpen = false;
+export let botsOpen = false;
 
 export const touch = {
   port: false,
@@ -84,6 +85,12 @@ export function bindInput() {
     if (event.code === "Digit7" && !event.repeat && !field) {
       lightsOpen = !lightsOpen;
       window.dispatchEvent(new Event("keel-lights"));
+      event.preventDefault();
+      return;
+    }
+    if (event.code === "Digit8" && !event.repeat && !field) {
+      botsOpen = !botsOpen;
+      window.dispatchEvent(new Event("keel-bots"));
       event.preventDefault();
       return;
     }
