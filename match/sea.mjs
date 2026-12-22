@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createServer, request as forward } from "node:http";
 import { connect as connectTcp } from "node:net";
 import { WebSocketServer } from "ws";
+import { openLedger } from "./ledger.mjs";
 
 const PORT = Number(process.env.PORT || 8090);
 const WORLD_R = Number(process.env.WORLD_R || 947);
@@ -60,6 +61,8 @@ const torpedoes = [];
 const rounds = [];
 const bombs = [];
 const feed = [];
+const ledger = openLedger();
+let tick = 0;
 let nextBot = 1;
 let feedSerial = 1;
 
@@ -162,13 +165,14 @@ function sinking(ship) {
 }
 
 function credit(victim, killerId) {
-  if (victim.hp > 0 || victim.credited) return;
+  if (victim.hp > 0 || victim.credited) return false;
   victim.credited = true;
   const killer = killerId ? ships.get(killerId) : null;
   const name = killer && killer.id !== victim.id ? killer.name : "Falls";
   if (killer && killer.id !== victim.id) killer.kills += 1;
   feed.unshift({ id: feedSerial++, killer: name, victim: victim.name });
   if (feed.length > 8) feed.pop();
+  return true;
 }
 
 function markSunk(ship, killerId) {
@@ -176,7 +180,7 @@ function markSunk(ship, killerId) {
   ship.hp = 0;
   ship.speed = 0;
   ship.throttle = 0;
-  credit(ship, killerId);
+  if (credit(ship, killerId)) ledger.note(tick, "sink", { ship: ship.id, by: killerId || "" });
 }
 
 function stepBoost(ship, dt, want) {
@@ -245,6 +249,24 @@ function bench(id) {
   assignSeats();
 }
 
+function spawnTorpedo(ship) {
+  const { fx, fz } = yawVec(ship.yaw);
+  const x = ship.x + fx * 22;
+  const z = ship.z + fz * 22;
+  torpedoes.push({ x, z, fx, fz, by: ship.name, owner: ship.id, age: 0 });
+  ship.torpedoWait = TORPEDO_RELOAD;
+  ledger.note(tick, "torpedo", { ship: ship.id, x, z });
+}
+
+function spawnMine(ship) {
+  const { fx, fz } = yawVec(ship.yaw);
+  const x = ship.x - fx * 22;
+  const z = ship.z - fz * 22;
+  mines.push({ x, z, owner: ship.id, age: 0 });
+  ship.mineWait = MINE_RELOAD;
+  ledger.note(tick, "mine", { ship: ship.id, x, z });
+}
+
 function stepBots(dt) {
   for (const ship of ships.values()) {
     if (!ship.bot || ship.hp <= 0) continue;
@@ -280,24 +302,8 @@ function stepBots(dt) {
         wantBoost = best > 860 && best < 1400 && Math.abs(delta) < 0.35;
       }
       ship.torpedoWait -= dt;
-      if (ship.torpedoWait <= 0 && best > 300 && best < 640 && Math.abs(delta) < 0.28) {
-        const { fx, fz } = yawVec(ship.yaw);
-        torpedoes.push({
-          x: ship.x + fx * 22,
-          z: ship.z + fz * 22,
-          fx,
-          fz,
-          by: ship.name,
-          owner: ship.id,
-          age: 0,
-        });
-        ship.torpedoWait = TORPEDO_RELOAD;
-      }
-      if (ship.mineWait <= 0 && best < 160 && Math.abs(delta) > 1.2) {
-        const { fx, fz } = yawVec(ship.yaw);
-        mines.push({ x: ship.x - fx * 22, z: ship.z - fz * 22, owner: ship.id, age: 0 });
-        ship.mineWait = MINE_RELOAD;
-      }
+      if (ship.torpedoWait <= 0 && best > 300 && best < 640 && Math.abs(delta) < 0.28) spawnTorpedo(ship);
+      if (ship.mineWait <= 0 && best < 160 && Math.abs(delta) > 1.2) spawnMine(ship);
     }
     stepBoost(ship, dt, wantBoost);
   }
@@ -356,6 +362,7 @@ function stepShips(dt) {
     if (!ship.bot) ship.torpedoWait = Math.max(0, ship.torpedoWait - dt);
     if (Math.hypot(ship.x, ship.z) > WORLD_R - 6) {
       ship.hp = 0;
+      ledger.note(tick, "hull", { ship: ship.id, hp: 0, cause: "rim" });
       markSunk(ship, null);
     }
   }
@@ -401,9 +408,10 @@ function deckHit(ship, x, z) {
   return hitsHull(ship, x, 1.6, z, x, 1.6, z);
 }
 
-function hurt(ship, amount, killerId) {
+function hurt(ship, amount, killerId, kind = "hull") {
   if (!ship || ship.hp <= 0 || amount <= 0) return;
   ship.hp -= amount;
+  ledger.note(tick, kind, { ship: ship.id, hp: Math.max(0, ship.hp), by: killerId || "" });
   if (ship.hp <= 0) markSunk(ship, killerId);
 }
 
@@ -411,9 +419,9 @@ function readPlane(msg) {
   const plane = msg && msg.plane;
   if (!plane || typeof plane !== "object") return null;
   const raw = [plane.x, plane.y, plane.z, plane.nx, plane.ny, plane.nz, plane.vx, plane.vy, plane.vz].map(Number);
-  if (raw.some((n) => !Number.isFinite(n))) return null;
+  if (raw.some((n) => !Number.isFinite(n))) return false;
   const [x, y, z, nx, ny, nz, vx, vy, vz] = raw;
-  if (Math.hypot(x, z) > WORLD_R + 40 || y < -8 || y > 140) return null;
+  if (Math.hypot(x, z) > WORLD_R + 40 || y < -8 || y > 140) return false;
   const len = Math.hypot(nx, ny, nz) || 1;
   return {
     x,
@@ -431,22 +439,41 @@ function readPlane(msg) {
 }
 
 function takePlane(human, ship, reported) {
-  if (!reported) {
+  if (reported == null) {
     human.jet = null;
+    human.jetNote = "";
+    return;
+  }
+  const reject = (cause) => {
+    if (human.jetNote === cause) return;
+    human.jetNote = cause;
+    ledger.note(tick, "jet-reject", { ship: ship.id, cause });
+  };
+  if (reported === false) {
+    reject("bounds");
     return;
   }
   const now = Date.now();
   const jet = human.jet;
   if (!jet) {
     const gap = Math.hypot(reported.x - ship.x, reported.z - ship.z);
-    if (gap > 55 || reported.y > 28) return;
+    if (gap > 55 || reported.y > 28) {
+      reject(gap > 55 ? "far" : "high");
+      return;
+    }
     human.jet = { ...reported, at: now };
+    human.jetNote = "";
+    ledger.note(tick, "jet-accept", { ship: ship.id, x: reported.x, y: reported.y, z: reported.z });
     return;
   }
   const dt = (now - jet.at) / 1000;
   if (dt < 0.012) return;
   const step = Math.hypot(reported.x - jet.x, reported.y - jet.y, reported.z - jet.z);
-  if (step > JET_MAX * Math.min(dt, 1.2)) return;
+  if (step > JET_MAX * Math.min(dt, 1.2)) {
+    reject("step");
+    return;
+  }
+  human.jetNote = "";
   Object.assign(jet, reported, { at: now });
 }
 
@@ -460,7 +487,7 @@ function stepPlanes(dt) {
     const pace = Math.min(JET_MAX, Math.hypot(jet.vx, jet.vy, jet.vz));
     if (jet.gun && ship.gunWait <= 0) {
       ship.gunWait = GUN_INTERVAL;
-      rounds.push({
+      const round = {
         x: jet.x + jet.nx * 1.4,
         y: jet.y + jet.ny * 1.4,
         z: jet.z + jet.nz * 1.4,
@@ -469,12 +496,14 @@ function stepPlanes(dt) {
         vz: jet.nz * (pace + 150),
         life: 2.35,
         owner: ship.id,
-      });
+      };
+      rounds.push(round);
+      ledger.note(tick, "gun", { ship: ship.id, x: round.x, y: round.y, z: round.z });
       if (rounds.length > 120) rounds.shift();
     }
     if (jet.bomb && ship.bombWait <= 0) {
       ship.bombWait = BOMB_WAIT;
-      bombs.push({
+      const bomb = {
         x: jet.x,
         y: jet.y - 1.4,
         z: jet.z,
@@ -484,7 +513,9 @@ function stepPlanes(dt) {
         life: 6,
         owner: ship.id,
         armed: jet.y - 1.4,
-      });
+      };
+      bombs.push(bomb);
+      ledger.note(tick, "bomb", { ship: ship.id, x: bomb.x, y: bomb.y, z: bomb.z });
       if (bombs.length > 24) bombs.shift();
     }
   }
@@ -538,7 +569,7 @@ function stepWeapons(dt) {
         }
       }
     }
-    if (hit) hurt(hit, GUN_DAMAGE, round.owner);
+    if (hit) hurt(hit, GUN_DAMAGE, round.owner, "gun-hit");
     if (hit || round.life <= 0 || round.y <= 0) rounds.splice(i, 1);
   }
   for (let i = bombs.length - 1; i >= 0; i--) {
@@ -562,7 +593,7 @@ function stepWeapons(dt) {
         }
       }
     }
-    if (hit) hurt(hit, BOMB_DAMAGE, bomb.owner);
+    if (hit) hurt(hit, BOMB_DAMAGE, bomb.owner, "bomb-hit");
     if (hit || bomb.y <= 0.4 || bomb.life <= 0) bombs.splice(i, 1);
   }
 }
@@ -579,15 +610,31 @@ function reap() {
   assignSeats();
 }
 
-function snapshot(human) {
+function snapshot(human, events = []) {
   const mine = ships.get(human.id);
+  const jets = [];
+  for (const other of humans) {
+    if (!other.jet) continue;
+    jets.push({
+      id: other.id,
+      x: other.jet.x,
+      y: other.jet.y,
+      z: other.jet.z,
+      nx: other.jet.nx,
+      ny: other.jet.ny,
+      nz: other.jet.nz,
+    });
+  }
   return {
     t: "world",
+    tick,
     id: human.id,
     seat: human.seat,
     ahead: human.ahead,
     kills: mine?.kills ?? 0,
     feed,
+    events,
+    jets,
     ships: [...ships.values()].map((ship) => ({
       id: ship.id,
       name: ship.name,
@@ -620,32 +667,17 @@ function applyInput(human, input) {
   ship.steer = Math.max(-1, Math.min(1, Number(input.steer) || 0));
   ship.wantBoost = Boolean(input.boost);
   takePlane(human, ship, readPlane(input));
-  if (input.mine && ship.mineWait <= 0) {
-    const { fx, fz } = yawVec(ship.yaw);
-    mines.push({ x: ship.x - fx * 22, z: ship.z - fz * 22, owner: ship.id, age: 0 });
-    ship.mineWait = MINE_RELOAD;
-  }
-  if (input.torpedo && ship.torpedoWait <= 0) {
-    const { fx, fz } = yawVec(ship.yaw);
-    torpedoes.push({
-      x: ship.x + fx * 22,
-      z: ship.z + fz * 22,
-      fx,
-      fz,
-      by: ship.name,
-      owner: ship.id,
-      age: 0,
-    });
-    ship.torpedoWait = TORPEDO_RELOAD;
-  }
+  if (input.mine && ship.mineWait <= 0) spawnMine(ship);
+  if (input.torpedo && ship.torpedoWait <= 0) spawnTorpedo(ship);
 }
 
 const sockets = new Map();
 
 function broadcast() {
+  const events = ledger.drain();
   for (const human of humans) {
     const socket = sockets.get(human.id);
-    if (socket && socket.readyState === 1) send(socket, snapshot(human));
+    if (socket && socket.readyState === 1) send(socket, snapshot(human, events));
   }
 }
 
@@ -656,6 +688,7 @@ setInterval(() => {
   acc += Math.min(0.1, (now - last) / 1000);
   last = now;
   while (acc >= TICK) {
+    tick += 1;
     stepBots(TICK);
     stepShips(TICK);
     stepPlanes(TICK);
@@ -672,7 +705,7 @@ function send(socket, obj) {
 
 function attach(socket) {
   const id = `p-${Math.random().toString(36).slice(2, 10)}`;
-  const human = { id, name: "Carrier", seat: "queue", ahead: 0, mineEdge: false, torpedoEdge: false };
+  const human = { id, name: "Carrier", seat: "queue", ahead: 0, mineEdge: false, torpedoEdge: false, jet: null, jetNote: "" };
   humans.push(human);
   sockets.set(id, socket);
   assignSeats();
@@ -797,5 +830,7 @@ http.on("upgrade", (req, socket, head) => {
 });
 
 http.listen(PORT, process.env.HOST || "0.0.0.0", () => {
-  console.log(`[sea] listening on ${PORT} world ${WORLD_R}`);
+  const bound = http.address();
+  const port = bound && typeof bound === "object" ? bound.port : PORT;
+  console.log(`[sea] listening on ${port} world ${WORLD_R}`);
 });

@@ -20,12 +20,31 @@ export type SeaOrdnance = {
   mines: Array<{ x: number; z: number; owner: string }>;
 };
 
+export type SeaJet = {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  ny: number;
+  nz: number;
+};
+
+export type SeaEvent = {
+  id: number;
+  tick: number;
+  kind: string;
+  line: string;
+};
+
 export const sea = {
   on: false,
   id: "",
+  tick: 0,
   seat: "play" as "play" | "queue",
   ahead: 0,
   ships: [] as SeaShip[],
+  jets: [] as SeaJet[],
   serverHp: 540,
   ordnance: { torpedoes: [], mines: [] } as SeaOrdnance,
 };
@@ -182,6 +201,7 @@ export function glideFrame(dt: number) {
     const item = others[index];
     if (!peer || !item) continue;
     const drawn = sample(item.id, when) ?? item;
+    const flown = sea.jets.find((jet) => jet.id === item.id);
     const pfx = -Math.sin(drawn.yaw);
     const pfz = -Math.cos(drawn.yaw);
     pushPose(item.id, {
@@ -191,7 +211,19 @@ export function glideFrame(dt: number) {
       yaw: drawn.yaw,
       hp: item.hp,
       speed: drawn.speed,
-      jet: null,
+      jet: flown
+        ? {
+            x: flown.x,
+            y: flown.y,
+            z: flown.z,
+            nx: flown.nx,
+            ny: flown.ny,
+            nz: flown.nz,
+            yaw: Math.atan2(-flown.nx, -flown.nz),
+            pitch: Math.asin(Math.max(-1, Math.min(1, flown.ny))),
+            roll: 0,
+          }
+        : null,
     });
     peer.fx = pfx;
     peer.fz = pfz;
@@ -206,6 +238,27 @@ function paintHp(reported: number) {
 }
 
 const seenFeed = new Set<number>();
+const seenShare = new Set<number>();
+
+export function noteLocal(kind: string, fields: Record<string, string | number>) {
+  const parts = [`tick=${sea.tick}`, "local", kind];
+  for (const [key, value] of Object.entries(fields)) parts.push(`${key}=${value}`);
+  console.log(`[share] ${parts.join(" ")}`);
+}
+
+function rememberShare(items: SeaEvent[] | undefined) {
+  if (!items) return;
+  for (const item of items) {
+    if (seenShare.has(item.id)) continue;
+    seenShare.add(item.id);
+    console.log(`[share] ${item.line}`);
+  }
+  while (seenShare.size > 80) {
+    const first = seenShare.values().next().value;
+    if (first === undefined) break;
+    seenShare.delete(first);
+  }
+}
 
 function rememberFeed(items: Array<{ id: number; killer: string; victim: string }> | undefined) {
   if (!items) return;
@@ -231,18 +284,23 @@ export function grantPack(fraction = 0.33) {
 
 function applyWorld(data: {
   id?: string;
+  tick?: number;
   seat?: "play" | "queue";
   ahead?: number;
   kills?: number;
   feed?: Array<{ id: number; killer: string; victim: string }>;
+  events?: SeaEvent[];
+  jets?: SeaJet[];
   ships?: SeaShip[];
   torpedoes?: SeaOrdnance["torpedoes"];
   mines?: SeaOrdnance["mines"];
 }) {
   if (data.id) sea.id = data.id;
+  if (typeof data.tick === "number") sea.tick = data.tick;
   sea.seat = data.seat === "queue" ? "queue" : "play";
   sea.ahead = data.ahead ?? 0;
   sea.ships = data.ships ?? [];
+  sea.jets = data.jets ?? [];
   sea.ordnance = {
     torpedoes: data.torpedoes ?? [],
     mines: data.mines ?? [],
@@ -266,6 +324,7 @@ function applyWorld(data: {
     else if (typeof me.kills === "number") run.kills = me.kills;
   }
   rememberFeed(data.feed);
+  rememberShare(data.events);
 }
 
 export function connectSea(name: string) {

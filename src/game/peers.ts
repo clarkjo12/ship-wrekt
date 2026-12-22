@@ -578,6 +578,8 @@ export function stepPeers(dt: number, time: number) {
           sortie.yaw = pose.jet.yaw;
           sortie.pitch = pose.jet.pitch;
           sortie.roll = pose.jet.roll;
+        } else if (sortie && peer.humanId && !peer.bot) {
+          sortie.live = false;
         }
       }
       continue;
