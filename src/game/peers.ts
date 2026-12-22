@@ -289,6 +289,7 @@ function sortieStrike(sortie: Sortie, dt: number, time: number, ownerId: string)
 
 function stepSorties(dt: number, time: number) {
   if (!ship.started || run.falling || run.over) return;
+  let botUp = false;
   for (let index = 0; index < peers.length; index++) {
     const peer = peers[index];
     const sortie = sorties[index];
@@ -298,6 +299,16 @@ function stepSorties(dt: number, time: number) {
       continue;
     }
     if (peer.humanId && !peer.bot) continue;
+    if (sortie.live) {
+      if (botUp) {
+        sortie.live = false;
+        continue;
+      }
+      botUp = true;
+    } else if (botUp) {
+      peer.launchIn = Math.max(peer.launchIn, 2);
+      continue;
+    }
     peer.launchIn -= dt;
     if (!sortie.live && peer.launchIn <= 0) {
       const mark = ship.started ? ship : peers.find((other) => other !== peer && other.hp > 0 && !other.dormant);
@@ -532,7 +543,11 @@ export function stepPeers(dt: number, time: number) {
       peer.sunkAge += dt;
       peer.speed = 0;
       const sortie = sorties[index];
-      if (sortie) sortie.live = false;
+      if (sortie?.live) {
+        ejectPilot(sortie.x, sortie.y, sortie.z);
+        playEject();
+        sortie.live = false;
+      }
       if (peer.humanId) {
         const pose = poses.get(peer.humanId);
         if (pose && pose.hp > 0 && peer.sunkAge > 2.6) {
