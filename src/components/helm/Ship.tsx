@@ -815,6 +815,10 @@ export function Ship() {
   useFrame((state, delta) => {
     const rb = body.current;
     if (!rb) return;
+    if (!window.__ready) {
+      window.__ready = true;
+      window.dispatchEvent(new Event("keel-ready"));
+    }
     const dt = Math.min(delta, 0.05);
     if (lobby.seat === "queue") {
       rb.setLinvel({ x: 0, y: 0, z: 0 }, true);

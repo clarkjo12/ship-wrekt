@@ -467,7 +467,11 @@ export function Overlay() {
     }
     const sync = () => setSceneReady(true);
     window.addEventListener("keel-ready", sync);
-    return () => window.removeEventListener("keel-ready", sync);
+    const backup = window.setTimeout(() => setSceneReady(true), 800);
+    return () => {
+      window.removeEventListener("keel-ready", sync);
+      window.clearTimeout(backup);
+    };
   }, []);
 
   useEffect(() => {

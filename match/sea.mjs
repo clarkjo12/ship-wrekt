@@ -355,20 +355,24 @@ function stepBots(dt) {
     let wantBoost = false;
     if (ship.calm > 0 || !nearest) {
       const radius = Math.hypot(ship.x, ship.z);
-      ship.throttle = 0.45;
-      ship.steer = radius > SPAWN_RIM - 20 ? side * 0.35 : 0.1 * side;
+      ship.throttle = 0.62;
+      ship.steer = 0;
+      if (radius > SPAWN_RIM - 80) {
+        const inbound = Math.atan2(ship.x, ship.z);
+        ship.steer = Math.max(-1, Math.min(1, wrap(inbound - ship.yaw) * 1.2));
+      }
     } else {
       const aimX = nearest.x;
       const aimZ = nearest.z;
       const want = Math.atan2(-(aimX - ship.x), -(aimZ - ship.z));
       const delta = wrap(want - ship.yaw);
-      if (best < STANDOFF) {
-        ship.steer = side;
-        ship.throttle = 0.4;
-        wantBoost = false;
+      if (best < 200) {
+        const pass = wrap(want + side * 1.15);
+        ship.steer = Math.max(-0.65, Math.min(0.65, wrap(pass - ship.yaw) * 1.1));
+        ship.throttle = 0.72;
       } else {
         ship.steer = Math.max(-1, Math.min(1, delta * 1.4));
-        ship.throttle = 0.62;
+        ship.throttle = 0.7;
         wantBoost = best > 860 && best < 1400 && Math.abs(delta) < 0.35;
       }
       ship.torpedoWait -= dt;

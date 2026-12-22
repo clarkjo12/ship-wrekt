@@ -617,9 +617,10 @@ export function stepPeers(dt: number, time: number) {
       const aimZ = quarry.z - quarry.fz * 26 + quarry.vz * 0.45;
       const chase = Math.atan2(-(aimX - peer.x), -(aimZ - peer.z));
       const side = peer.id.endsWith("w") ? 1 : -1;
-      if (gap < 70) {
-        target = wrap(peer.yaw + side * 1.4);
-        speedWant = 12;
+      if (gap < 90) {
+        const pass = Math.atan2(-(peer.x - quarry.x), -(peer.z - quarry.z));
+        target = wrap(pass + side * 0.9);
+        speedWant = 14;
       } else if (ahead < -0.4 && gap < 140) {
         const side = Math.sign(dx * Math.cos(peer.yaw) - dz * Math.sin(peer.yaw)) || 1;
         target = wrap(peer.yaw + side * 0.7);
