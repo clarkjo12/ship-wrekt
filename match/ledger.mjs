@@ -1,7 +1,7 @@
 /** One line both browsers and the server can print for the same fact. */
 export function formatShare(event) {
   const parts = [`tick=${event.tick}`, `id=${event.id}`, event.kind];
-  for (const key of ["ship", "hp", "by", "x", "y", "z", "cause"]) {
+  for (const key of ["ship", "name", "hp", "by", "byName", "x", "y", "z", "cause"]) {
     const value = event[key];
     if (value == null || value === "") continue;
     const shown = typeof value === "number" ? Math.round(value * 10) / 10 : value;

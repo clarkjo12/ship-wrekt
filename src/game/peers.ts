@@ -32,6 +32,8 @@ export type RemoteCarrier = {
   mineWait: number;
   /** Set when this hull is driven by another browser. Empty means a bot. */
   humanId: string;
+  /** Set when this hull is a ship the server is already simulating. */
+  fromServer: boolean;
   /** Server bots still fly a local jet. Real players do not. */
   bot: boolean;
   /** Hidden until a third human takes this hull. */
@@ -91,6 +93,7 @@ export const peers: RemoteCarrier[] = [
     torpedoWait: 4,
     mineWait: 2,
     humanId: "",
+    fromServer: false,
     bot: true,
     dormant: false,
   },
@@ -121,6 +124,7 @@ export const peers: RemoteCarrier[] = [
     torpedoWait: 7,
     mineWait: 3.5,
     humanId: "",
+    fromServer: false,
     bot: true,
     dormant: false,
   },
@@ -151,6 +155,7 @@ export const peers: RemoteCarrier[] = [
     torpedoWait: 6,
     mineWait: 4,
     humanId: "",
+    fromServer: false,
     bot: true,
     dormant: true,
   },
@@ -548,7 +553,7 @@ export function stepPeers(dt: number, time: number) {
           peer.speed += (pose.speed - peer.speed) * glide;
         }
         aimPeer(peer);
-        if (ship.started && !wreck.sinking && peer.hp > 0) {
+        if (ship.started && !wreck.sinking && peer.hp > 0 && !peer.fromServer) {
           const dx = ship.x - peer.x;
           const dz = ship.z - peer.z;
           const gap = Math.hypot(dx, dz) || 1;
@@ -658,7 +663,7 @@ export function stepPeers(dt: number, time: number) {
     aimPeer(peer);
     peer.torpedoWait = Math.max(0, peer.torpedoWait - dt);
     peer.mineWait = Math.max(0, peer.mineWait - dt);
-    if (quarry && ship.started && !wreck.sinking) {
+    if (quarry && ship.started && !wreck.sinking && !peer.fromServer) {
       const dx = quarry.x - peer.x;
       const dz = quarry.z - peer.z;
       const gap = Math.hypot(dx, dz) || 1;

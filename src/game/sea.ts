@@ -1,7 +1,8 @@
 import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
-import { notePlaneDown, run, ship, shot, wreck } from "@/game/sim";
+import { playBomb, playStrike } from "@/game/audio";
+import { notePlaneDown, run, ship, shot, spawnMote, splashes, wreck } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -35,6 +36,14 @@ export type SeaEvent = {
   tick: number;
   kind: string;
   line: string;
+  ship?: string;
+  name?: string;
+  hp?: number;
+  by?: string;
+  byName?: string;
+  x?: number;
+  z?: number;
+  cause?: string;
 };
 
 export const sea = {
@@ -74,7 +83,8 @@ function showShips(list: SeaShip[]) {
     }
     peer.dormant = false;
     peer.bot = item.bot;
-    peer.hp = item.hp;
+    peer.fromServer = true;
+    peer.hp = holdHp(item.id, item.hp);
     if (peer.humanId !== item.id) {
       peer.sunkAge = 0;
       peer.x = item.x;
@@ -231,14 +241,27 @@ export function glideFrame(dt: number) {
   return local;
 }
 
+const heldHp = new Map<string, number>();
+
+function holdHp(id: string, reported: number) {
+  const prev = heldHp.get(id);
+  if (prev == null || prev <= 0 || reported <= prev || reported - prev >= 200) {
+    heldHp.set(id, reported);
+    return reported;
+  }
+  return prev;
+}
+
 function paintHp(reported: number) {
-  if (reported <= 0 || (sea.serverHp <= 0 && reported > 0)) ship.pack = 0;
-  sea.serverHp = reported;
-  ship.hp = Math.max(0, reported);
+  const next = holdHp(sea.id || "self", reported);
+  if (next <= 0 || (sea.serverHp <= 0 && next > 0)) ship.pack = 0;
+  sea.serverHp = next;
+  ship.hp = Math.max(0, next);
 }
 
 const seenFeed = new Set<number>();
 const seenShare = new Set<number>();
+const toldHit = new Map<string, number>();
 
 export function noteLocal(kind: string, fields: Record<string, string | number>) {
   const parts = [`tick=${sea.tick}`, "local", kind];
@@ -246,12 +269,39 @@ export function noteLocal(kind: string, fields: Record<string, string | number>)
   console.log(`[share] ${parts.join(" ")}`);
 }
 
+function hitLine(item: SeaEvent) {
+  const weapon =
+    item.kind === "gun-hit" ? "guns" : item.kind === "bomb-hit" ? "a bomb" : item.cause === "mine" ? "a mine" : item.cause === "torpedo" ? "a torpedo" : "";
+  if (!weapon || item.cause === "rim") return "";
+  const by = item.byName || "Sea";
+  const name = item.name || "a carrier";
+  return `${by} hit ${name} with ${weapon}`;
+}
+
 function rememberShare(items: SeaEvent[] | undefined) {
   if (!items) return;
+  const now = performance.now();
   for (const item of items) {
     if (seenShare.has(item.id)) continue;
     seenShare.add(item.id);
     console.log(`[share] ${item.line}`);
+    const line = hitLine(item);
+    if (!line) continue;
+    const key = `${item.kind}:${item.by || ""}:${item.ship || ""}`;
+    const quiet = item.kind === "gun-hit" && now - (toldHit.get(key) || 0) < 700;
+    if (!quiet) {
+      toldHit.set(key, now);
+      notePlaneDown(item.byName || "Sea", item.name || "a carrier", line);
+    }
+    if (item.kind === "bomb-hit" && Number.isFinite(item.x) && Number.isFinite(item.z)) {
+      spawnMote(splashes, item.x ?? 0, 2.2, item.z ?? 0, 0, 5, 0, 1.15);
+      spawnMote(splashes, item.x ?? 0, 1.4, item.z ?? 0, 2, 2, -1, 0.8);
+      playBomb();
+    } else if (item.kind === "gun-hit") {
+      playStrike(0.85);
+    } else if (item.kind === "hull") {
+      playStrike(item.cause === "mine" ? 0.6 : 0.7);
+    }
   }
   while (seenShare.size > 80) {
     const first = seenShare.values().next().value;

@@ -865,10 +865,43 @@ export function HullBar({ read, y = 6.6 }: { read: () => number; y?: number }) {
 function RemoteOrdnance() {
   const torps = useRef<Array<THREE.Mesh | null>>([]);
   const mines = useRef<Array<THREE.Mesh | null>>([]);
-  useFrame(({ clock }) => {
+  const right = useMemo(() => new THREE.Vector3(), []);
+  const up = useMemo(() => new THREE.Vector3(), []);
+  const dir = useMemo(() => new THREE.Vector3(), []);
+  const marks = useMemo(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 256;
+    paintTorpedo(canvas);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return Array.from({ length: 8 }, () => {
+      const material = new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        fog: false,
+      });
+      const sprite = new THREE.Sprite(material);
+      sprite.renderOrder = 18;
+      sprite.visible = false;
+      return sprite;
+    });
+  }, []);
+  useEffect(() => {
+    return () => {
+      const texture = marks[0]?.material.map;
+      texture?.dispose();
+      for (const sprite of marks) sprite.material.dispose();
+    };
+  }, [marks]);
+  useFrame(({ clock, camera }) => {
     const time = clock.elapsedTime;
     const fish = (sea.ordnance.torpedoes || []).filter((item) => item.owner !== sea.id);
     const drops = (sea.ordnance.mines || []).filter((item) => item.owner !== sea.id);
+    right.setFromMatrixColumn(camera.matrixWorld, 0);
+    up.setFromMatrixColumn(camera.matrixWorld, 1);
     torps.current.forEach((mesh, index) => {
       if (!mesh) return;
       const item = fish[index];
@@ -876,6 +909,18 @@ function RemoteOrdnance() {
       if (!item) return;
       mesh.position.set(item.x, 0.7, item.z);
       mesh.lookAt(item.x + item.fx, 0.7, item.z + item.fz);
+    });
+    marks.forEach((sprite, index) => {
+      const item = fish[index];
+      sprite.visible = Boolean(item);
+      if (!item) return;
+      sprite.position.set(item.x, 3.4, item.z);
+      sprite.scale.set(8, 4, 1);
+      dir.set(item.fx, 0, item.fz);
+      if (dir.lengthSq() > 0.001) dir.normalize();
+      sprite.material.rotation = Math.atan2(dir.dot(up), dir.dot(right));
+      sprite.material.opacity = 0.9;
+      sprite.material.color.set("#ff4a38");
     });
     mines.current.forEach((mesh, index) => {
       if (!mesh) return;
@@ -898,6 +943,9 @@ function RemoteOrdnance() {
           <boxGeometry args={[0.55, 0.42, 4.8]} />
           <meshBasicMaterial color="#c4553a" toneMapped={false} />
         </mesh>
+      ))}
+      {marks.map((sprite, index) => (
+        <primitive key={`remote-torp-mark-${index}`} object={sprite} />
       ))}
       {Array.from({ length: 12 }, (_, index) => (
         <mesh

@@ -408,10 +408,20 @@ function deckHit(ship, x, z) {
   return hitsHull(ship, x, 1.6, z, x, 1.6, z);
 }
 
-function hurt(ship, amount, killerId, kind = "hull") {
+function hurt(ship, amount, killerId, kind = "hull", cause = "") {
   if (!ship || ship.hp <= 0 || amount <= 0) return;
   ship.hp -= amount;
-  ledger.note(tick, kind, { ship: ship.id, hp: Math.max(0, ship.hp), by: killerId || "" });
+  const killer = killerId ? ships.get(killerId) : null;
+  ledger.note(tick, kind, {
+    ship: ship.id,
+    name: ship.name,
+    hp: Math.max(0, ship.hp),
+    by: killerId || "",
+    byName: killer?.name || "",
+    x: ship.x,
+    z: ship.z,
+    cause,
+  });
   if (ship.hp <= 0) markSunk(ship, killerId);
 }
 
@@ -466,10 +476,11 @@ function takePlane(human, ship, reported) {
     ledger.note(tick, "jet-accept", { ship: ship.id, x: reported.x, y: reported.y, z: reported.z });
     return;
   }
-  const dt = (now - jet.at) / 1000;
-  if (dt < 0.012) return;
+  const dt = Math.max(0, (now - jet.at) / 1000);
   const step = Math.hypot(reported.x - jet.x, reported.y - jet.y, reported.z - jet.z);
-  if (step > JET_MAX * Math.min(dt, 1.2)) {
+  const allow = Math.max(8, JET_MAX * dt);
+  if (step > allow) {
+    Object.assign(jet, reported, { gun: false, bomb: false, at: now });
     reject("step");
     return;
   }
@@ -532,7 +543,7 @@ function stepWeapons(dt) {
       if (deckHit(ship, mine.x, mine.z)) hit = ship;
     }
     if (!hit && mine.age < 40) continue;
-    if (hit) hurt(hit, MINE_DAMAGE, mine.owner);
+    if (hit) hurt(hit, MINE_DAMAGE, mine.owner, "hull", "mine");
     mines.splice(i, 1);
   }
   for (let i = torpedoes.length - 1; i >= 0; i--) {
@@ -547,7 +558,7 @@ function stepWeapons(dt) {
       if (ship.hp <= 0 || ship.id === fish.owner) continue;
       if (hitsHull(ship, x0, 1.6, z0, fish.x, 1.6, fish.z)) hit = ship;
     }
-    if (hit) hurt(hit, TORPEDO_DAMAGE, fish.owner);
+    if (hit) hurt(hit, TORPEDO_DAMAGE, fish.owner, "hull", "torpedo");
     if (hit || fish.age > 18 || Math.hypot(fish.x, fish.z) > WORLD_R) torpedoes.splice(i, 1);
   }
   for (let i = rounds.length - 1; i >= 0; i--) {
@@ -569,7 +580,7 @@ function stepWeapons(dt) {
         }
       }
     }
-    if (hit) hurt(hit, GUN_DAMAGE, round.owner, "gun-hit");
+    if (hit) hurt(hit, GUN_DAMAGE, round.owner, "gun-hit", "gun");
     if (hit || round.life <= 0 || round.y <= 0) rounds.splice(i, 1);
   }
   for (let i = bombs.length - 1; i >= 0; i--) {
@@ -593,7 +604,7 @@ function stepWeapons(dt) {
         }
       }
     }
-    if (hit) hurt(hit, BOMB_DAMAGE, bomb.owner, "bomb-hit");
+    if (hit) hurt(hit, BOMB_DAMAGE, bomb.owner, "bomb-hit", "bomb");
     if (hit || bomb.y <= 0.4 || bomb.life <= 0) bombs.splice(i, 1);
   }
 }
