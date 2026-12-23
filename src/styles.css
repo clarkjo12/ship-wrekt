@@ -538,6 +538,8 @@ a.btn {
   backdrop-filter: blur(18px) saturate(125%);
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
+  transform: scale(var(--fit, 1));
+  transform-origin: top right;
 }
 
 .board ul {
@@ -648,7 +650,7 @@ a.btn {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  transform: translateY(-50%) scale(0.93);
+  transform: translateY(-50%) scale(calc(0.93 * var(--fit, 1)));
   transform-origin: center right;
   pointer-events: auto;
   touch-action: none;
@@ -1010,7 +1012,9 @@ button.jet-timer {
   }
 
   .side-dock {
-    transform: scale(0.93);
+    top: auto;
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    transform: scale(calc(0.93 * var(--fit, 1)));
     transform-origin: bottom right;
   }
 
@@ -1069,6 +1073,13 @@ button.jet-timer {
   .board .meter {
     height: 4px;
   }
+}
+
+.overlay.is-tight .side-dock {
+  top: auto;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: scale(calc(0.93 * var(--fit, 1)));
+  transform-origin: bottom right;
 }
 
 @keyframes rise {

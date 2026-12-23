@@ -1458,6 +1458,11 @@ const http = createServer((req, res) => {
     res.end("ok");
     return;
   }
+  if (process.env.PREVIEW_QUEUE === "1" && path === "/" && !String(req.url || "").includes("look=")) {
+    res.writeHead(302, { location: "/?look=queue" });
+    res.end();
+    return;
+  }
   if ((path === "/" || path === "/index.html") && existsSync(pageFile) && process.env.DEV_PAGE !== "1") {
     res.writeHead(200, {
       "content-type": "text/html; charset=utf-8",

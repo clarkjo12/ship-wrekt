@@ -13,6 +13,16 @@ import { lobby, cycleWatch } from "@/game/lobby";
 import { peers, sorties, markDoomed } from "@/game/peers";
 import logo from "@/assets/ship-wrekt-logo.png";
 
+const look =
+  typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("look") || "";
+const lookQueue = look === "queue";
+const lookFit = look === "fit";
+const lookShips = [
+  { id: "foxtrot", name: "Foxtrot-085", hull: 1 },
+  { id: "xray", name: "Xray-374", hull: 0.62 },
+  { id: "uniform", name: "Uniform-704", hull: 0.9 },
+];
+
 function sayYou(line: string) {
   const name = ship.name.trim();
   const self = (who: string) => Boolean(name) && who === name;
@@ -110,6 +120,14 @@ type Snap = {
 };
 
 function readSnap(): Snap {
+  if (lookQueue) {
+    lobby.seat = "queue";
+    lobby.ahead = 0;
+    sea.queue = 1;
+    lobby.players = lookShips.map((item) => ({ id: item.id, name: item.name }));
+  } else if (lookFit) {
+    lobby.seat = "play";
+  }
   return {
     knots: ship.knots,
     boosting: ship.boosting,
@@ -481,6 +499,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   const [lights, setLights] = useState(false);
   const [bots, setBots] = useState(false);
   const [dropping, setDropping] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const armed = named && load >= 100;
   const armedRef = useRef(false);
   const onReadyRef = useRef(onReady);
@@ -488,6 +507,42 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   onReadyRef.current = onReady;
 
   useEffect(() => bindInput(), []);
+
+  useEffect(() => {
+    if (!lookQueue && !lookFit) return;
+    ship.started = true;
+    setStarted(true);
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const apply = () => {
+      const board = root.querySelector<HTMLElement>(".board");
+      const dock = root.querySelector<HTMLElement>(".side-dock");
+      const height = window.innerHeight;
+      const top = 16;
+      const bottom = 20;
+      const gap = 14;
+      const boardH = board?.offsetHeight ?? 0;
+      const dockH = (dock?.offsetHeight ?? 0) * 0.93;
+      const centeredHits =
+        Boolean(board && dock) && top + boardH + gap > (height - dockH) / 2;
+      const pinnedNeed = top + boardH + dockH + bottom + gap;
+      const tight = centeredHits || pinnedNeed > height;
+      const fit = pinnedNeed > height ? Math.max(0.5, (height - top - bottom - gap) / Math.max(1, boardH + dockH)) : 1;
+      root.style.setProperty("--fit", fit.toFixed(3));
+      root.classList.toggle("is-tight", tight);
+    };
+    apply();
+    window.addEventListener("resize", apply);
+    const watch = new ResizeObserver(apply);
+    watch.observe(document.documentElement);
+    return () => {
+      window.removeEventListener("resize", apply);
+      watch.disconnect();
+    };
+  }, [started, snap.seat, snap.others.length, snap.queue]);
 
   useEffect(() => {
     const onResume = (event: Event) => {
@@ -675,7 +730,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   }, [started, word, code]);
 
   return (
-    <div className="overlay">
+    <div className="overlay" ref={rootRef}>
       {debug ? <TuneMenu /> : null}
       {lights ? <LightMenu /> : null}
       {stats ? <StatsMenu /> : null}
@@ -851,16 +906,27 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                       },
                     ]
                   : []),
-                ...snap.others
-                  .filter((peer) => peer.hp > 0)
-                  .map((peer) => ({
-                  id: peer.id,
-                  name: peer.name,
-                  score: peer.kills,
-                  hull: peer.hp / Math.max(1, peer.maxHp),
-                  born: peer.born || 1e9,
-                  you: false,
-                })),
+                ...(snap.others.some((peer) => peer.hp > 0)
+                  ? snap.others
+                      .filter((peer) => peer.hp > 0)
+                      .map((peer) => ({
+                        id: peer.id,
+                        name: peer.name,
+                        score: peer.kills,
+                        hull: peer.hp / Math.max(1, peer.maxHp),
+                        born: peer.born || 1e9,
+                        you: false,
+                      }))
+                  : lookQueue || lookFit
+                    ? lookShips.map((peer) => ({
+                        id: peer.id,
+                        name: peer.name,
+                        score: 0,
+                        hull: peer.hull,
+                        born: 1e9,
+                        you: false,
+                      }))
+                    : []),
               ]
                 .sort((a, b) => b.score - a.score || a.born - b.born)
                 .map((row) => (
@@ -965,11 +1031,13 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
           {started && snap.seat === "queue" ? (
             <section className="queue-card">
               <p className="queue-place">
-                Queue: {snap.ahead + 1}/
-                {Math.max(
-                  snap.ahead + 1,
-                  sea.ships.filter((item) => !item.bot && item.hp > 0).length + snap.queue,
-                )}
+                Queue: {lookQueue ? 1 : snap.ahead + 1}/
+                {lookQueue
+                  ? 4
+                  : Math.max(
+                      snap.ahead + 1,
+                      sea.ships.filter((item) => !item.bot && item.hp > 0).length + snap.queue,
+                    )}
               </p>
               <p className="queue-spec">Spectating...</p>
               <div className="queue-cams">
