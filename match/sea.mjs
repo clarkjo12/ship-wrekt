@@ -715,14 +715,14 @@ function awardJetCrash(byId, victimId, rounds) {
 }
 
 function jetNose(jet) {
-  const nose = 3.5;
+  const tip = 0.85;
   return {
-    x0: jet.x - jet.nx * nose,
-    y0: jet.y - jet.ny * nose,
-    z0: jet.z - jet.nz * nose,
-    x1: jet.x,
-    y1: jet.y,
-    z1: jet.z,
+    x0: jet.x,
+    y0: jet.y,
+    z0: jet.z,
+    x1: jet.x + jet.nx * tip,
+    y1: jet.y + jet.ny * tip,
+    z1: jet.z + jet.nz * tip,
   };
 }
 
@@ -1290,10 +1290,8 @@ function attach(socket) {
     human.seat = "play";
     human.away = false;
     const index = humans.indexOf(human);
-    if (index > 0) {
-      humans.splice(index, 1);
-      humans.unshift(human);
-    }
+    if (index >= 0) humans.splice(index, 1);
+    humans.push(human);
   };
 
   socket.on("message", (raw) => {

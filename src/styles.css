@@ -912,12 +912,34 @@ button.jet-timer {
   letter-spacing: 0.02em;
 }
 
+.queue-cams {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .queue-row {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   justify-content: center;
   gap: 8px;
-  margin-top: 12px;
+  margin-top: 0;
+  min-width: 0;
+}
+
+.cam-arrow {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklab, #d7e6ee 42%, transparent);
+  background: color-mix(in oklab, #07141c 72%, transparent);
+  color: #d7dde4;
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
 }
 
 .stick {

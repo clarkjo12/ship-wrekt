@@ -1,4 +1,5 @@
 import { ship, shot } from "@/game/sim";
+import { cycleWatch, lobby } from "@/game/lobby";
 
 const realKeys = new Set<string>();
 const injected = new Set<string>();
@@ -145,6 +146,31 @@ export function bindInput() {
       return;
     }
     if (typing && !ship.started) return;
+    if (ship.started && lobby.seat === "queue" && !event.repeat) {
+      const pick =
+        typed === "1" || code === "Digit1" || code === "Numpad1"
+          ? 0
+          : typed === "2" || code === "Digit2" || code === "Numpad2"
+            ? 1
+            : typed === "3" || code === "Digit3" || code === "Numpad3"
+              ? 2
+              : -1;
+      if (pick >= 0) {
+        if (pick < lobby.players.length) lobby.watch = pick;
+        event.preventDefault();
+        return;
+      }
+      if (code === "ArrowLeft") {
+        cycleWatch(-1);
+        event.preventDefault();
+        return;
+      }
+      if (code === "ArrowRight" || code === "Space") {
+        cycleWatch(1);
+        event.preventDefault();
+        return;
+      }
+    }
     if (typing && event.target instanceof HTMLElement) event.target.blur();
     if (!code) return;
     if (event.repeat) {

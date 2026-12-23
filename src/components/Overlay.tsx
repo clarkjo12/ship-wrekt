@@ -9,7 +9,7 @@ import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign
 import { connectSea, deploySea, sea } from "@/game/sea";
 import { bootPercent } from "@/game/boot";
 import { Online } from "@/components/Online";
-import { lobby } from "@/game/lobby";
+import { lobby, cycleWatch } from "@/game/lobby";
 import { peers, sorties, markDoomed } from "@/game/peers";
 import logo from "@/assets/ship-wrekt-logo.png";
 
@@ -839,7 +839,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
             </p>
             <ul>
               {[
-                ...(snap.hp > 0
+                ...(snap.seat === "play" && snap.hp > 0
                   ? [
                       {
                         id: "you",
@@ -967,21 +967,29 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
               <p className="kicker">Queue</p>
               <h2>{snap.ahead === 0 ? "Next up" : `${snap.ahead} ahead`}</h2>
               <p className="lede">Watching {snap.watching || "the fight"}</p>
-              <div className="queue-row">
-                {snap.seats.map((seat, index) => (
-                  <button
-                    key={`${seat}-${index}`}
-                    type="button"
-                    className={index === snap.watch ? "btn btn-primary" : "btn btn-ghost"}
-                    onClick={() => {
-                      lobby.watch = index;
-                    }}
-                  >
-                    {index + 1} {seat}
-                  </button>
-                ))}
+              <div className="queue-cams">
+                <button type="button" className="cam-arrow" aria-label="Previous ship" onClick={() => cycleWatch(-1)}>
+                  {"<"}
+                </button>
+                <div className="queue-row">
+                  {snap.seats.map((seat, index) => (
+                    <button
+                      key={`${seat}-${index}`}
+                      type="button"
+                      className={index === snap.watch ? "btn btn-primary" : "btn btn-ghost"}
+                      onClick={() => {
+                        lobby.watch = index;
+                      }}
+                    >
+                      {index + 1} {seat}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className="cam-arrow" aria-label="Next ship" onClick={() => cycleWatch(1)}>
+                  {">"}
+                </button>
               </div>
-              <p className="lede">1 2 3 switch camera</p>
+              <p className="lede">1 2 3 or the arrows</p>
             </section>
           ) : null}
           {started && snap.seat !== "queue" ? <Stick /> : null}
