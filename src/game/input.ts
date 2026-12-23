@@ -71,32 +71,48 @@ function attachProbe() {
 
 if (typeof window !== "undefined") attachProbe();
 
+export function toggleStats() {
+  statsOpen = !statsOpen;
+  window.dispatchEvent(new Event("keel-stats"));
+}
+
+export function toggleLights() {
+  lightsOpen = !lightsOpen;
+  window.dispatchEvent(new Event("keel-lights"));
+}
+
+export function toggleBots() {
+  botsOpen = !botsOpen;
+  window.dispatchEvent(new Event("keel-bots"));
+}
+
+export function toggleDebug() {
+  debugOpen = !debugOpen;
+  window.dispatchEvent(new Event("keel-debug"));
+}
+
 export function bindInput() {
   const down = (event: KeyboardEvent) => {
     const field =
       event.target instanceof HTMLTextAreaElement ||
       (event.target instanceof HTMLInputElement && event.target.type !== "range");
     if (event.code === "Digit6" && !event.repeat && !field) {
-      statsOpen = !statsOpen;
-      window.dispatchEvent(new Event("keel-stats"));
+      toggleStats();
       event.preventDefault();
       return;
     }
     if (event.code === "Digit7" && !event.repeat && !field) {
-      lightsOpen = !lightsOpen;
-      window.dispatchEvent(new Event("keel-lights"));
+      toggleLights();
       event.preventDefault();
       return;
     }
     if (event.code === "Digit8" && !event.repeat && !field) {
-      botsOpen = !botsOpen;
-      window.dispatchEvent(new Event("keel-bots"));
+      toggleBots();
       event.preventDefault();
       return;
     }
     if (event.code === "Digit5" && !event.repeat && !field) {
-      debugOpen = !debugOpen;
-      window.dispatchEvent(new Event("keel-debug"));
+      toggleDebug();
       event.preventDefault();
       return;
     }
