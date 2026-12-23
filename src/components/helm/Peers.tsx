@@ -307,7 +307,7 @@ function PeerHull({
     node.rotation.order = "YXZ";
     node.position.set(peer.x, floated.y + 1.55 - sink, peer.z);
     node.rotation.set(floated.pitch, peer.yaw, floated.roll + list * 0.4);
-    if (tag) tag.visible = !peer.doomed;
+    if (tag) tag.visible = !peer.doomed && peer.hp > 0;
   });
 
   return (

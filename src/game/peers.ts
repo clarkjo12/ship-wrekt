@@ -565,7 +565,7 @@ export function stepPeers(dt: number, time: number) {
         aimPeer(peer);
         continue;
       }
-      if (peer.sunkAge > 8.2) {
+      if (peer.sunkAge > 2.6) {
         const avoid = [{ x: ship.x, z: ship.z }];
         for (const other of peers) {
           if (other !== peer && other.hp > 0) avoid.push({ x: other.x, z: other.z });

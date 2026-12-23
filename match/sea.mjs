@@ -287,7 +287,7 @@ function makeShip(id, name, bot) {
 }
 
 function sinking(ship) {
-  return ship.hp <= 0 && ship.sunkAge < 8.2;
+  return ship.hp <= 0 && ship.sunkAge < 2.6;
 }
 
 function credit(victim, killerId) {

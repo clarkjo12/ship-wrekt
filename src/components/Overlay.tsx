@@ -13,6 +13,17 @@ import { lobby } from "@/game/lobby";
 import { peers, sorties, markDoomed } from "@/game/peers";
 import logo from "@/assets/ship-wrekt-logo.png";
 
+function sayYou(line: string) {
+  const name = ship.name.trim();
+  if (!name) return line;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return line.replace(new RegExp(`${escaped}'s`, "g"), "Your").replace(new RegExp(escaped, "g"), "You");
+}
+
+function youName(name: string) {
+  return name === ship.name ? "You" : name;
+}
+
 type Snap = {
   knots: number;
   boosting: boolean;
@@ -790,15 +801,21 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
             </p>
             <ul>
               {[
-                {
-                  id: "you",
-                  name: snap.name,
-                  score: snap.killCount,
-                  hull: snap.hp / Math.max(1, snap.maxHp),
-                  born: sea.ships.find((item) => item.id === sea.id)?.born ?? 1e9,
-                  you: true,
-                },
-                ...snap.others.map((peer) => ({
+                ...(snap.hp > 0
+                  ? [
+                      {
+                        id: "you",
+                        name: snap.name,
+                        score: snap.killCount,
+                        hull: snap.hp / Math.max(1, snap.maxHp),
+                        born: sea.ships.find((item) => item.id === sea.id)?.born ?? 1e9,
+                        you: true,
+                      },
+                    ]
+                  : []),
+                ...snap.others
+                  .filter((peer) => peer.hp > 0)
+                  .map((peer) => ({
                   id: peer.id,
                   name: peer.name,
                   score: peer.kills,
@@ -887,7 +904,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                 className="kill-note"
                 style={{ opacity: note.age < 3 ? 1 : Math.max(0, 1 - (note.age - 3) / 1.4) }}
               >
-                {note.line}
+                {sayYou(note.line)}
               </p>
             ))}
             {snap.kills.map((note) => (
@@ -896,11 +913,11 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                 className="kill-note"
                 style={{ opacity: note.age < 3 ? 1 : Math.max(0, 1 - (note.age - 3) / 1.4) }}
               >
-                {note.killer} killed:
+                {youName(note.killer)} killed:
                 <br />
-                1st {note.firstName} {note.first}%
+                1st {youName(note.firstName)} {note.first}%
                 <br />
-                2nd {note.secondName}
+                2nd {youName(note.secondName)}
                 {note.secondName === "—" ? "" : ` ${note.second}%`}
               </p>
             ))}

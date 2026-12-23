@@ -656,12 +656,12 @@ function paintTag(canvas: HTMLCanvasElement, name: string, ratio: number) {
   const plateH = 88;
   context.beginPath();
   context.roundRect(plateX, plateY, plateW, plateH, 18);
-  context.fillStyle = "rgba(7, 12, 16, 0.78)";
+  context.fillStyle = "rgba(18, 72, 46, 0.9)";
   context.fill();
-  context.strokeStyle = "rgba(231, 238, 242, 0.85)";
+  context.strokeStyle = "rgba(168, 236, 186, 0.9)";
   context.lineWidth = 3;
   context.stroke();
-  context.fillStyle = "#e7eef2";
+  context.fillStyle = "#e9fff2";
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(name, width / 2, plateY + plateH / 2);
@@ -688,7 +688,7 @@ function ownTag() {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 176;
-  paintTag(canvas, ship.name, ship.maxHp > 0 ? ship.hp / ship.maxHp : 1);
+  paintTag(canvas, "You", ship.maxHp > 0 ? ship.hp / ship.maxHp : 1);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.SpriteMaterial({
@@ -703,7 +703,7 @@ function ownTag() {
   sprite.position.set(0, 12, 4);
   sprite.renderOrder = 20;
   sprite.visible = false;
-  sprite.userData.painted = ship.name;
+  sprite.userData.painted = "you";
   return sprite;
 }
 
@@ -724,23 +724,20 @@ function OwnTag() {
   useFrame(({ camera }) => {
     const ratio = ship.maxHp > 0 ? ship.hp / ship.maxHp : 0;
     const painted = tag.userData.painted as string;
-    const next = `${ship.name}|name`;
+    const next = "you";
     if (painted !== next && tag.material.map?.image instanceof HTMLCanvasElement) {
-      paintTag(tag.material.map.image, ship.name, ratio);
+      paintTag(tag.material.map.image, "You", ratio);
       tag.material.map.needsUpdate = true;
       tag.userData.painted = next;
     }
-    tag.visible = shot.active;
-    if (!shot.active) {
-      tag.scale.set(14, 4.8, 1);
-      tag.position.y = 12;
-      return;
-    }
+    tag.visible = shot.active && !wreck.sinking;
     const home = tag.parent;
     const dist = home
       ? camera.position.distanceTo(home.getWorldPosition(tagAnchor))
       : camera.position.distanceTo(tag.getWorldPosition(tagAnchor));
-    const grow = THREE.MathUtils.clamp(dist / 36, 1.6, 22);
+    const grow = shot.active
+      ? THREE.MathUtils.clamp(dist / 36, 1.6, 22)
+      : THREE.MathUtils.clamp(1 + Math.max(0, dist - 180) / 90, 1, 8);
     tag.scale.set(14 * grow, 4.8 * grow, 1);
     seatName(tag, camera, grow);
   });
