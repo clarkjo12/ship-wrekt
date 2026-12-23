@@ -494,33 +494,74 @@ function stepSeaChutes(dt) {
         chute.y = 1.2;
       }
     }
+    const bot = botUnderChute(chute);
+    if (bot) {
+      chutes.splice(i, 1);
+      bot.hp = Math.min(MAX_HP, bot.hp + MAX_HP * 0.066);
+      notePickup(bot, chute.name);
+      continue;
+    }
     if (chute.age > 45) chutes.splice(i, 1);
   }
 }
 
-function takeChute(human, chuteId, ownerName) {
+function takeChute(human, chuteId, ownerName, plane) {
   const ship = ships.get(human.id);
   if (!ship) return null;
-  let index = chuteId ? chutes.findIndex((chute) => chute.id === chuteId) : -1;
-  if (index < 0) {
-    let best = 1e9;
-    for (let i = 0; i < chutes.length; i++) {
-      const chute = chutes[i];
-      if (ownerName && chute.name !== ownerName) continue;
-      const gap = Math.hypot(chute.x - ship.x, chute.z - ship.z);
-      const jet = human.jet;
-      const air = jet ? Math.hypot(jet.x - chute.x, jet.y - chute.y, jet.z - chute.z) : 99;
-      const near = Math.min(gap, air);
-      if (near < best) {
-        best = near;
+  if (chuteId) {
+    const exact = chutes.findIndex((chute) => chute.id === chuteId);
+    if (exact >= 0) {
+      const [chute] = chutes.splice(exact, 1);
+      return chute;
+    }
+  }
+  const spots = [{ x: ship.x, y: 2, z: ship.z, reach: 34 }];
+  const jet = plane && Number.isFinite(Number(plane.x)) ? plane : human.jet;
+  if (jet && Number.isFinite(Number(jet.x))) {
+    spots.push({ x: Number(jet.x), y: Number(jet.y) || 0, z: Number(jet.z), reach: 22 });
+  }
+  let index = -1;
+  let best = 1e9;
+  for (let i = 0; i < chutes.length; i++) {
+    const chute = chutes[i];
+    for (const spot of spots) {
+      const gap = Math.hypot(chute.x - spot.x, (chute.y - spot.y) * 0.25, chute.z - spot.z);
+      if (gap >= spot.reach) continue;
+      const score = gap + (ownerName && chute.name !== ownerName ? 6 : 0);
+      if (score < best) {
+        best = score;
         index = i;
       }
     }
-    if (best > 20) index = -1;
   }
   if (index < 0) return null;
   const [chute] = chutes.splice(index, 1);
   return chute;
+}
+
+function notePickup(ship, pilot) {
+  ledger.note(tick, "pickup", {
+    ship: ship.id,
+    name: pilot || "a pilot",
+    hp: ship.hp,
+    by: ship.id,
+    byName: ship.name,
+  });
+}
+
+function botUnderChute(chute) {
+  let best = null;
+  let bestGap = 22;
+  if (chute.falling && chute.y >= 16) return null;
+  for (const ship of ships.values()) {
+    if (!ship.bot || ship.hp <= 0) continue;
+    const gap = Math.hypot(chute.x - ship.x, chute.z - ship.z);
+    if (gap < bestGap) {
+      bestGap = gap;
+      best = ship;
+    }
+  }
+  return best;
 }
 
 function humanById(id) {
@@ -1365,28 +1406,28 @@ function attach(socket) {
         const torpedoDown = Boolean(msg.torpedo) && !human.torpedoEdge;
         human.mineEdge = Boolean(msg.mine);
         human.torpedoEdge = Boolean(msg.torpedo);
-        if ((msg.heal === "raft" || msg.heal === "chute") && Date.now() - (human.healAt || 0) >= (msg.heal === "raft" ? 700 : 350)) {
+        if (msg.heal === "raft" && Date.now() - (human.healAt || 0) >= 700) {
           const healed = ships.get(human.id);
           if (healed && healed.hp > 0) {
             human.healAt = Date.now();
-            const gain = MAX_HP * (healed.hp > 0 ? (msg.heal === "raft" ? 0.33 : 0.066) : 0);
-            healed.hp = Math.min(MAX_HP, healed.hp + gain);
-            ledger.note(tick, "heal", { ship: healed.id, name: healed.name, hp: healed.hp, cause: msg.heal });
-            if (msg.heal === "chute") {
-              const taken = takeChute(
-                human,
-                Number(msg.chuteId) || 0,
-                typeof msg.chuteOwner === "string" ? msg.chuteOwner : "",
-              );
-              if (taken) {
-                ledger.note(tick, "pickup", {
-                  ship: healed.id,
-                  name: taken.name,
-                  hp: healed.hp,
-                  by: healed.id,
-                  byName: healed.name,
-                });
-              }
+            healed.hp = Math.min(MAX_HP, healed.hp + MAX_HP * 0.33);
+            ledger.note(tick, "heal", { ship: healed.id, name: healed.name, hp: healed.hp, cause: "raft" });
+          }
+        }
+        if (msg.heal === "chute" && Date.now() - (human.healAt || 0) >= 350) {
+          const healed = ships.get(human.id);
+          if (healed && healed.hp > 0) {
+            human.healAt = Date.now();
+            const taken = takeChute(
+              human,
+              Number(msg.chuteId) || 0,
+              typeof msg.chuteOwner === "string" ? msg.chuteOwner : "",
+              msg.plane,
+            );
+            const pilot = taken?.name || (typeof msg.chuteOwner === "string" ? msg.chuteOwner : "");
+            if (pilot) {
+              healed.hp = Math.min(MAX_HP, healed.hp + MAX_HP * 0.066);
+              notePickup(healed, pilot);
             }
           }
         }

@@ -1796,7 +1796,7 @@ function stepChutes(dt: number) {
     if (jetGrab) caught = "you";
     if (caught === "you") {
       heal(0.066, chute.owner, chute.serverId || 0);
-      if (!sea.on && chute.owner) {
+      if (chute.owner) {
         notePlaneDown(ship.name, chute.owner, `${ship.name} picked up ${chute.owner}'s parachute`);
       }
       chute.live = false;

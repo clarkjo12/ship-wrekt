@@ -499,7 +499,6 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   const [lights, setLights] = useState(false);
   const [bots, setBots] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const armed = named && load >= 100;
   const armedRef = useRef(false);
   const onReadyRef = useRef(onReady);
@@ -513,36 +512,6 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
     ship.started = true;
     setStarted(true);
   }, []);
-
-  useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const apply = () => {
-      const board = root.querySelector<HTMLElement>(".board");
-      const dock = root.querySelector<HTMLElement>(".side-dock");
-      const height = window.innerHeight;
-      const top = 16;
-      const bottom = 20;
-      const gap = 14;
-      const boardH = board?.offsetHeight ?? 0;
-      const dockH = (dock?.offsetHeight ?? 0) * 0.93;
-      const centeredHits =
-        Boolean(board && dock) && top + boardH + gap > (height - dockH) / 2;
-      const pinnedNeed = top + boardH + dockH + bottom + gap;
-      const tight = centeredHits || pinnedNeed > height;
-      const fit = pinnedNeed > height ? Math.max(0.5, (height - top - bottom - gap) / Math.max(1, boardH + dockH)) : 1;
-      root.style.setProperty("--fit", fit.toFixed(3));
-      root.classList.toggle("is-tight", tight);
-    };
-    apply();
-    window.addEventListener("resize", apply);
-    const watch = new ResizeObserver(apply);
-    watch.observe(document.documentElement);
-    return () => {
-      window.removeEventListener("resize", apply);
-      watch.disconnect();
-    };
-  }, [started, snap.seat, snap.others.length, snap.queue]);
 
   useEffect(() => {
     const onResume = (event: Event) => {
@@ -730,7 +699,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   }, [started, word, code]);
 
   return (
-    <div className="overlay" ref={rootRef}>
+    <div className="overlay">
       {debug ? <TuneMenu /> : null}
       {lights ? <LightMenu /> : null}
       {stats ? <StatsMenu /> : null}

@@ -288,11 +288,13 @@ let killSerial = 1;
 
 export function notePlaneDown(killer: string, victim: string, line?: string) {
   if (!ship.started) return;
+  const text = line ?? `${killer} shot down ${victim}`;
+  if (planeNotes.some((note) => note.line === text && note.age < 2.5)) return;
   planeNotes.unshift({
     id: killSerial++,
     killer,
     victim,
-    line: line ?? `${killer} shot down ${victim}`,
+    line: text,
     age: 0,
   });
   if (planeNotes.length > 6) planeNotes.pop();
