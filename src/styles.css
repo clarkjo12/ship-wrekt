@@ -897,47 +897,54 @@ button.jet-timer {
   z-index: 6;
   width: min(440px, calc(100% - 32px));
   transform: translateX(-50%);
-  padding: 14px 16px 16px;
+  padding: 18px 18px 16px;
   border: 1px solid color-mix(in oklab, #d7e6ee 28%, transparent);
   border-radius: 16px;
   background: color-mix(in oklab, #07141c 78%, transparent);
   text-align: center;
 }
 
-.queue-card h2 {
-  margin: 4px 0 0;
-  font-family: var(--font-display);
-  font-size: 1.8rem;
-  font-weight: 600;
+.queue-place {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 650;
   letter-spacing: 0.02em;
+}
+
+.queue-spec {
+  margin: 16px 0 0;
+  color: #b7c6cc;
+  font-size: 0.95rem;
 }
 
 .queue-cams {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 12px;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 4px;
 }
 
-.queue-row {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 0;
+.queue-who {
+  margin: 0;
   min-width: 0;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1.35rem;
+  font-weight: 650;
 }
 
 .cam-arrow {
   flex: none;
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
+  border: 0;
   border-radius: 12px;
-  border: 1px solid color-mix(in oklab, #d7e6ee 42%, transparent);
-  background: color-mix(in oklab, #07141c 72%, transparent);
+  background: transparent;
   color: #d7dde4;
-  font-size: 1.5rem;
+  font-size: 1.8rem;
   line-height: 1;
   cursor: pointer;
 }

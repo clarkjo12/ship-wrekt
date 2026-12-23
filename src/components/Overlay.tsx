@@ -964,32 +964,23 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
           {started ? <Online name={ship.name} /> : null}
           {started && snap.seat === "queue" ? (
             <section className="queue-card">
-              <p className="kicker">Queue</p>
-              <h2>{snap.ahead === 0 ? "Next up" : `${snap.ahead} ahead`}</h2>
-              <p className="lede">Watching {snap.watching || "the fight"}</p>
+              <p className="queue-place">
+                Queue: {snap.ahead + 1}/
+                {Math.max(
+                  snap.ahead + 1,
+                  sea.ships.filter((item) => !item.bot && item.hp > 0).length + snap.queue,
+                )}
+              </p>
+              <p className="queue-spec">Spectating...</p>
               <div className="queue-cams">
                 <button type="button" className="cam-arrow" aria-label="Previous ship" onClick={() => cycleWatch(-1)}>
                   {"<"}
                 </button>
-                <div className="queue-row">
-                  {snap.seats.map((seat, index) => (
-                    <button
-                      key={`${seat}-${index}`}
-                      type="button"
-                      className={index === snap.watch ? "btn btn-primary" : "btn btn-ghost"}
-                      onClick={() => {
-                        lobby.watch = index;
-                      }}
-                    >
-                      {index + 1} {seat}
-                    </button>
-                  ))}
-                </div>
+                <p className="queue-who">{snap.watching || "the fight"}</p>
                 <button type="button" className="cam-arrow" aria-label="Next ship" onClick={() => cycleWatch(1)}>
                   {">"}
                 </button>
               </div>
-              <p className="lede">1 2 3 or the arrows</p>
             </section>
           ) : null}
           {started && snap.seat !== "queue" ? <Stick /> : null}
