@@ -1090,6 +1090,7 @@ const types = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
   ".webp": "image/webp",
   ".glb": "model/gltf-binary",
   ".wasm": "application/wasm",

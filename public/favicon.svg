@@ -1,9 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#07141c"/>
-  <rect y="15" width="32" height="17" fill="#0c2430"/>
-  <rect y="14" width="32" height="2" fill="#e2b23a"/>
-  <path fill="#d7dde4" d="M2 21 7 16h18l5 5v5H2z"/>
-  <path fill="#c45a4a" d="M2 21 7 16h4L6 21z"/>
-  <rect x="18" y="9" width="5" height="7" fill="#d7dde4"/>
-  <rect x="19" y="10" width="3" height="2" fill="#e2b23a"/>
+  <defs>
+    <clipPath id="card">
+      <rect width="32" height="32" rx="5.5"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="32" height="32" fill="#07141c"/>
+    <rect y="20" width="32" height="12" fill="#0c2432"/>
+    <path fill="#d7dde4" d="M2.4 16.6 8 14.2h19.2l2.6 2.2-2.4 1.2H4.2z"/>
+    <path fill="#d7dde4" d="M6.2 17.2H25.2l-1.8 3.2H8.2z"/>
+    <path fill="#c45a4a" d="M24.6 14.4 29.8 16.4 27.2 17.5 23.2 16.2z"/>
+    <path stroke="#07141c" stroke-width="0.6" d="M9 15.7h15"/>
+    <rect x="16" y="8.2" width="6.2" height="6.2" rx="0.5" fill="#d7dde4"/>
+    <rect x="16.9" y="9.4" width="4.4" height="2.1" fill="#e2b23a"/>
+    <rect x="18.4" y="5.2" width="1.4" height="3.2" fill="#d7dde4"/>
+    <rect x="18.7" y="5.8" width="0.8" height="1.2" fill="#e2b23a"/>
+    <path fill="none" stroke="#d7dde4" stroke-width="1.35" stroke-linecap="round" d="M4.2 23.4c1.1.55 2.2.55 3.3 0s2.2-.55 3.3 0 2.2.55 3.3 0 2.2-.55 3.3 0 2.2.55 3.3 0 2.2-.55 3.3 0 2.2.55 3.6 0"/>
+    <path fill="none" stroke="#d7dde4" stroke-width="1.35" stroke-linecap="round" d="M4.2 26.2c1.1.55 2.2.55 3.3 0s2.2-.55 3.3 0 2.2.55 3.3 0 2.2-.55 3.3 0 2.2.55 3.3 0 2.2-.55 3.3 0 2.2.55 3.6 0"/>
+    <path fill="none" stroke="#e2b23a" stroke-width="1.35" stroke-linecap="round" d="M4.2 29c1.1.55 2.2.55 3.3 0s2.2-.55 3.3 0 2.2.55 3.3 0 2.2-.55 3.3 0 2.2.55 3.3 0 2.2-.55 3.3 0 2.2.55 3.6 0"/>
+  </g>
 </svg>
