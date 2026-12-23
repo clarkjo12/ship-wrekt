@@ -1169,10 +1169,10 @@ button.jet-timer {
 }
 
 .debug-card {
-  position: absolute;
+  position: fixed;
   top: 16px;
   left: 16px;
-  z-index: 30;
+  z-index: 80;
   width: min(280px, calc(100% - 32px));
   max-height: calc(100% - 88px);
   overflow: auto;

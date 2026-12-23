@@ -110,35 +110,43 @@ function eventCode(event: KeyboardEvent) {
   return "";
 }
 
+let inputBound = false;
+
 export function bindInput() {
+  if (inputBound) return () => {};
+  inputBound = true;
   const down = (event: KeyboardEvent) => {
+    const marked = event as KeyboardEvent & { _shipWrektKey?: boolean };
+    if (marked._shipWrektKey) return;
+    marked._shipWrektKey = true;
     const code = eventCode(event);
+    const typed = event.key;
+    const menu =
+      typed === "5" || code === "Digit5"
+        ? "5"
+        : typed === "6" || code === "Digit6"
+          ? "6"
+          : typed === "7" || code === "Digit7"
+            ? "7"
+            : typed === "8" || code === "Digit8"
+              ? "8"
+              : "";
     const typing =
       event.target instanceof HTMLTextAreaElement ||
       (event.target instanceof HTMLInputElement && event.target.type !== "range");
+    if (menu && !event.repeat && (ship.started || !typing)) {
+      if (menu === "5") toggleDebug();
+      if (menu === "6") toggleStats();
+      if (menu === "7") toggleLights();
+      if (menu === "8") toggleBots();
+      if (typing && event.target instanceof HTMLElement) event.target.blur();
+      event.preventDefault();
+      focusHelm();
+      return;
+    }
     if (typing && !ship.started) return;
     if (typing && event.target instanceof HTMLElement) event.target.blur();
     if (!code) return;
-    if (code === "Digit6" && !event.repeat) {
-      toggleStats();
-      event.preventDefault();
-      return;
-    }
-    if (code === "Digit7" && !event.repeat) {
-      toggleLights();
-      event.preventDefault();
-      return;
-    }
-    if (code === "Digit8" && !event.repeat) {
-      toggleBots();
-      event.preventDefault();
-      return;
-    }
-    if (code === "Digit5" && !event.repeat) {
-      toggleDebug();
-      event.preventDefault();
-      return;
-    }
     if (event.repeat) {
       realKeys.add(code);
       if (CODE_BLOCK.has(code)) event.preventDefault();
@@ -196,6 +204,7 @@ export function bindInput() {
     window.removeEventListener("blur", clear);
     document.removeEventListener("visibilitychange", onVis);
     realKeys.clear();
+    inputBound = false;
   };
 }
 
