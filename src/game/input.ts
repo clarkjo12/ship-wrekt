@@ -91,42 +91,66 @@ export function toggleDebug() {
   window.dispatchEvent(new Event("keel-debug"));
 }
 
+function eventCode(event: KeyboardEvent) {
+  if (event.code && event.code !== "Unidentified") {
+    if (/^Numpad[0-9]$/.test(event.code)) return `Digit${event.code.slice(6)}`;
+    return event.code;
+  }
+  const key = event.key;
+  if (key === " " || key === "Spacebar") return "Space";
+  if (key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight") return key;
+  if (/^[a-z]$/i.test(key)) return `Key${key.toUpperCase()}`;
+  if (/^[0-9]$/.test(key)) return `Digit${key}`;
+  const which = event.keyCode || event.which;
+  if (which === 32) return "Space";
+  if (which >= 37 && which <= 40) return ["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"][which - 37];
+  if (which >= 48 && which <= 57) return `Digit${which - 48}`;
+  if (which >= 65 && which <= 90) return `Key${String.fromCharCode(which)}`;
+  if (which >= 96 && which <= 105) return `Digit${which - 96}`;
+  return "";
+}
+
 export function bindInput() {
   const down = (event: KeyboardEvent) => {
-    const field =
+    const code = eventCode(event);
+    const typing =
       event.target instanceof HTMLTextAreaElement ||
       (event.target instanceof HTMLInputElement && event.target.type !== "range");
-    if (event.code === "Digit6" && !event.repeat && !field) {
+    if (typing && !ship.started) return;
+    if (typing && event.target instanceof HTMLElement) event.target.blur();
+    if (!code) return;
+    if (code === "Digit6" && !event.repeat) {
       toggleStats();
       event.preventDefault();
       return;
     }
-    if (event.code === "Digit7" && !event.repeat && !field) {
+    if (code === "Digit7" && !event.repeat) {
       toggleLights();
       event.preventDefault();
       return;
     }
-    if (event.code === "Digit8" && !event.repeat && !field) {
+    if (code === "Digit8" && !event.repeat) {
       toggleBots();
       event.preventDefault();
       return;
     }
-    if (event.code === "Digit5" && !event.repeat && !field) {
+    if (code === "Digit5" && !event.repeat) {
       toggleDebug();
       event.preventDefault();
       return;
     }
-    if (field) return;
     if (event.repeat) {
-      realKeys.add(event.code);
-      if (CODE_BLOCK.has(event.code)) event.preventDefault();
+      realKeys.add(code);
+      if (CODE_BLOCK.has(code)) event.preventDefault();
       return;
     }
-    realKeys.add(event.code);
-    if (CODE_BLOCK.has(event.code)) event.preventDefault();
+    realKeys.add(code);
+    if (CODE_BLOCK.has(code)) event.preventDefault();
+    focusHelm();
   };
   const up = (event: KeyboardEvent) => {
-    realKeys.delete(event.code);
+    const code = eventCode(event);
+    if (code) realKeys.delete(code);
   };
   const clear = () => {
     if (document.hasFocus()) return;

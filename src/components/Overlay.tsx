@@ -3,7 +3,7 @@ import { Compass } from "lucide-react";
 import { startEngine } from "@/game/audio";
 import { skyHold } from "@/game/sky";
 import { glow } from "@/game/glow";
-import { acknowledgeHeld, bindInput, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, toggleBots, toggleDebug, toggleLights, toggleStats, touch } from "@/game/input";
+import { acknowledgeHeld, bindInput, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
 import { installCrashLog, perf, perfLines } from "@/game/perf";
 import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, botTune, killNotes, planeNotes, requestAtom, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
 import { connectSea, deploySea, sea } from "@/game/sea";
@@ -598,6 +598,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
     ship.pendingDrop = !placed;
     ship.started = true;
     setStarted(true);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     try {
       savePlayerName(ship.name, mark);
     } catch {
@@ -641,12 +642,6 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
 
   return (
     <div className="overlay">
-      <div className="debug-tabs">
-        <button type="button" onClick={toggleDebug}>5</button>
-        <button type="button" onClick={toggleStats}>6</button>
-        <button type="button" onClick={toggleLights}>7</button>
-        <button type="button" onClick={toggleBots}>8</button>
-      </div>
       {debug ? <TuneMenu /> : null}
       {lights ? <LightMenu /> : null}
       {stats ? <StatsMenu /> : null}
