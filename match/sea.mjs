@@ -41,6 +41,8 @@ const BOXES = [
   [3.47, 3.57, 5.21, 6.24, 5.3, 5.4],
   [4.67, 4.73, 2.6, 3.71, 4.97, 5.84],
 ];
+const PIER_COLS = [-16.5, -5.5, 5.5, 16.5].map((z) => ({ x: 34, z: -42 + z }));
+const PIER_R = 1.15;
 const SPAWN_RIM = WORLD_R - 320;
 const CALM = 14;
 const STANDOFF = 520;
@@ -59,6 +61,7 @@ const humans = [];
 const ships = new Map();
 const mines = [];
 const torpedoes = [];
+const chutes = [];
 const rounds = [];
 const bombs = [];
 const feed = [];
@@ -277,6 +280,7 @@ function makeShip(id, name, bot) {
     gunWait: 0,
     bombWait: 0,
     playing: true,
+    cruiseLock: 0,
     sunkAge: 0,
     calm: CALM,
     credited: false,
@@ -306,7 +310,14 @@ function markSunk(ship, killerId) {
   ship.hp = 0;
   ship.speed = 0;
   ship.throttle = 0;
+  ship.cruiseLock = 0;
+  clearOwnedOrdnance(ship.id);
   if (credit(ship, killerId)) ledger.note(tick, "sink", { ship: ship.id, by: killerId || "" });
+}
+
+function clearOwnedOrdnance(id) {
+  for (let i = mines.length - 1; i >= 0; i--) if (mines[i].owner === id) mines.splice(i, 1);
+  for (let i = chutes.length - 1; i >= 0; i--) if (chutes[i].owner === id) chutes.splice(i, 1);
 }
 
 function stepBoost(ship, dt, want) {
@@ -445,6 +456,90 @@ function spawnMine(ship) {
   ledger.note(tick, "mine", { ship: ship.id, x, z });
 }
 
+let chuteSerial = 1;
+
+function dropChute(owner, name, x, y, z) {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
+  chutes.push({
+    id: chuteSerial++,
+    owner,
+    name: name || "Pilot",
+    x,
+    y,
+    z,
+    vx: (Math.random() - 0.5) * 6,
+    vz: (Math.random() - 0.5) * 6,
+    age: 0,
+    falling: true,
+  });
+  if (chutes.length > 12) chutes.shift();
+}
+
+function stepSeaChutes(dt) {
+  for (let i = chutes.length - 1; i >= 0; i--) {
+    const chute = chutes[i];
+    chute.age += dt;
+    if (chute.falling) {
+      chute.x += chute.vx * dt;
+      chute.z += chute.vz * dt;
+      chute.vx *= Math.max(0, 1 - dt * 0.15);
+      chute.vz *= Math.max(0, 1 - dt * 0.15);
+      chute.y -= (8 + Math.min(chute.y, 80) * 0.04) * dt;
+      if (Math.hypot(chute.x, chute.z) > WORLD_R - 8) {
+        chutes.splice(i, 1);
+        continue;
+      }
+      if (chute.y <= 1.2) {
+        chute.falling = false;
+        chute.y = 1.2;
+      }
+    }
+    if (chute.age > 45) chutes.splice(i, 1);
+  }
+}
+
+function takeChute(human, chuteId, ownerName) {
+  const ship = ships.get(human.id);
+  if (!ship) return null;
+  let index = chuteId ? chutes.findIndex((chute) => chute.id === chuteId) : -1;
+  if (index < 0) {
+    let best = 1e9;
+    for (let i = 0; i < chutes.length; i++) {
+      const chute = chutes[i];
+      if (ownerName && chute.name !== ownerName) continue;
+      const gap = Math.hypot(chute.x - ship.x, chute.z - ship.z);
+      const jet = human.jet;
+      const air = jet ? Math.hypot(jet.x - chute.x, jet.y - chute.y, jet.z - chute.z) : 99;
+      const near = Math.min(gap, air);
+      if (near < best) {
+        best = near;
+        index = i;
+      }
+    }
+    if (best > 20) index = -1;
+  }
+  if (index < 0) return null;
+  const [chute] = chutes.splice(index, 1);
+  return chute;
+}
+
+function humanById(id) {
+  for (const human of humans) if (human.id === id) return human;
+  return null;
+}
+
+function lockCruise(ship) {
+  if (ship.boost || ship.wantBoost || ship.speed > 16) {
+    ship.cruiseLock = 16;
+    return;
+  }
+  if (ship.speed < -1) {
+    ship.cruiseLock = Math.max(-16, Math.min(-4, ship.speed));
+    return;
+  }
+  ship.cruiseLock = Math.max(8, Math.min(16, ship.speed < 0.5 ? 8 : ship.speed));
+}
+
 function stepBots(dt) {
   for (const ship of ships.values()) {
     if (!ship.bot || ship.hp <= 0 || ship.clearing) continue;
@@ -551,8 +646,19 @@ function stepShips(dt) {
       continue;
     }
     ship.score += dt;
-    if (!ship.bot) stepBoost(ship, dt, ship.wantBoost);
-    const target = ship.boost ? 28 : ship.throttle * 16;
+    const pilot = ship.bot ? null : humanById(ship.id);
+    if (!ship.bot) {
+      if (pilot?.away && ship.hp > 0) {
+        ship.throttle = 0.75;
+        ship.steer = 0;
+        ship.wantBoost = false;
+        ship.boost = false;
+        ship.cruiseLock = 0;
+      }
+      stepBoost(ship, dt, Boolean(ship.wantBoost) && !pilot?.away);
+    }
+    const locked = Boolean(pilot?.jet && ship.cruiseLock && !pilot.away);
+    const target = pilot?.away ? 12 : locked ? ship.cruiseLock : ship.boost ? 28 : ship.throttle * 16;
     ship.speed += (target - ship.speed) * Math.min(1, dt * 0.9);
     const rate = ship.steer * 0.55 * (0.45 + Math.min(1, Math.abs(ship.speed) / 16));
     ship.yaw += rate * dt;
@@ -572,9 +678,19 @@ function stepShips(dt) {
 
 function parkQuiet(now) {
   for (const human of humans) {
-    if (human.heard && now - human.heard < 700) continue;
     const ship = ships.get(human.id);
     if (!ship || ship.bot) continue;
+    if (human.away) {
+      if (ship.hp > 0) {
+        ship.throttle = 0.75;
+        ship.steer = 0;
+        ship.wantBoost = false;
+        ship.boost = false;
+        ship.cruiseLock = 0;
+      }
+      continue;
+    }
+    if (human.heard && now - human.heard < 700) continue;
     ship.throttle = 0;
     ship.steer = 0;
     ship.wantBoost = false;
@@ -598,22 +714,37 @@ function awardJetCrash(byId, victimId, rounds) {
   hurt(victim, hits * GUN_DAMAGE, byId, "crash", "crash");
 }
 
+function jetNose(jet) {
+  const nose = 3.5;
+  return {
+    x0: jet.x - jet.nx * nose,
+    y0: jet.y - jet.ny * nose,
+    z0: jet.z - jet.nz * nose,
+    x1: jet.x,
+    y1: jet.y,
+    z1: jet.z,
+  };
+}
+
+function jetHitsShip(jet, ship) {
+  if (!jet || !ship) return false;
+  const nose = jetNose(jet);
+  return hitsHull(ship, nose.x0, nose.y0, nose.z0, nose.x1, nose.y1, nose.z1);
+}
+
 function stepCrashes(now) {
   for (const human of humans) {
     const jet = human.jet;
-    if (!jet) continue;
-    const prev = human.jetPrev || jet;
+    if (!jet || human.jetCrash) continue;
     const armed = human.jetSince && now - human.jetSince >= 750;
-    if (armed && !human.jetCrash) {
-      for (const ship of ships.values()) {
-        if (ship.hp <= 0) continue;
-        if (!hitsHull(ship, prev.x, prev.y, prev.z, jet.x, jet.y, jet.z)) continue;
-        awardJetCrash(human.id, ship.id, human.crashRounds);
-        human.jetCrash = true;
-        break;
-      }
+    if (!armed) continue;
+    for (const ship of ships.values()) {
+      if (ship.hp <= 0) continue;
+      if (!jetHitsShip(jet, ship)) continue;
+      awardJetCrash(human.id, ship.id, human.crashRounds);
+      human.jetCrash = true;
+      break;
     }
-    human.jetPrev = { x: jet.x, y: jet.y, z: jet.z };
   }
 }
 
@@ -648,6 +779,19 @@ function hitsHull(ship, x0, y0, z0, x1, y1, z1) {
     if (!clip(a[1], b[1] - a[1], box[2], box[3], range)) continue;
     if (!clip(a[2], b[2] - a[2], box[4], box[5], range)) continue;
     return true;
+  }
+  return false;
+}
+
+function hitsColumn(x0, z0, x1, z1) {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const len2 = dx * dx + dz * dz;
+  for (const col of PIER_COLS) {
+    let t = 0;
+    if (len2 > 1e-8) t = Math.max(0, Math.min(1, ((col.x - x0) * dx + (col.z - z0) * dz) / len2));
+    const gap = Math.hypot(x0 + dx * t - col.x, z0 + dz * t - col.z);
+    if (gap <= PIER_R) return true;
   }
   return false;
 }
@@ -702,6 +846,7 @@ function takePlane(human, ship, reported) {
     human.jetNote = "";
     human.jetSince = 0;
     human.jetCrash = false;
+    ship.cruiseLock = 0;
     return;
   }
   const reject = (cause) => {
@@ -725,6 +870,7 @@ function takePlane(human, ship, reported) {
     human.jetNote = "";
     human.jetSince = now;
     human.jetCrash = false;
+    lockCruise(ship);
     ledger.note(tick, "jet-accept", { ship: ship.id, x: reported.x, y: reported.y, z: reported.z });
     return;
   }
@@ -798,17 +944,47 @@ function stepWeapons(dt) {
     if (hit) hurt(hit, MINE_DAMAGE, mine.owner, "hull", "mine");
     mines.splice(i, 1);
   }
-  for (let i = torpedoes.length - 1; i >= 0; i--) {
-    const fish = torpedoes[i];
-    const x0 = fish.x;
-    const z0 = fish.z;
+  for (const fish of torpedoes) {
+    fish.px = fish.x;
+    fish.pz = fish.z;
     fish.age += dt;
     fish.x += fish.fx * TORPEDO_SPEED * dt;
     fish.z += fish.fz * TORPEDO_SPEED * dt;
+  }
+  const blown = new Set();
+  for (let i = 0; i < torpedoes.length; i++) {
+    if (blown.has(i)) continue;
+    for (let j = i + 1; j < torpedoes.length; j++) {
+      if (blown.has(j)) continue;
+      const a = torpedoes[i];
+      const b = torpedoes[j];
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 3.2) continue;
+      blown.add(i);
+      blown.add(j);
+      ledger.note(tick, "splash", { x: (a.x + b.x) * 0.5, z: (a.z + b.z) * 0.5, cause: "torpedo" });
+    }
+  }
+  for (let i = torpedoes.length - 1; i >= 0; i--) {
+    const fish = torpedoes[i];
+    if (blown.has(i)) {
+      torpedoes.splice(i, 1);
+      continue;
+    }
+    const x0 = fish.px;
+    const z0 = fish.pz;
+    if (hitsColumn(x0, z0, fish.x, fish.z)) {
+      ledger.note(tick, "splash", { x: fish.x, z: fish.z, cause: "pier" });
+      torpedoes.splice(i, 1);
+      continue;
+    }
     let hit = null;
     for (const ship of ships.values()) {
-      if (ship.hp <= 0 || ship.id === fish.owner) continue;
-      if (hitsHull(ship, x0, 1.6, z0, fish.x, 1.6, fish.z)) hit = ship;
+      if (ship.hp <= 0) continue;
+      if (ship.id === fish.owner && fish.age < 0.7) continue;
+      if (hitsHull(ship, x0, 1.6, z0, fish.x, 1.6, fish.z)) {
+        hit = ship;
+        break;
+      }
     }
     if (hit) hurt(hit, TORPEDO_DAMAGE, fish.owner, "hull", "torpedo");
     if (hit || fish.age > 18 || Math.hypot(fish.x, fish.z) > WORLD_R) torpedoes.splice(i, 1);
@@ -849,7 +1025,7 @@ function stepWeapons(dt) {
     let hit = null;
     if (fallen) {
       for (const ship of ships.values()) {
-        if (ship.hp <= 0 || ship.id === bomb.owner) continue;
+        if (ship.hp <= 0) continue;
         if (hitsHull(ship, x0, y0, z0, bomb.x, bomb.y, bomb.z)) {
           hit = ship;
           break;
@@ -860,7 +1036,7 @@ function stepWeapons(dt) {
     if (hit || bomb.y <= 1.2 || bomb.life <= 0) {
       if (!hit && bomb.y <= 1.2) {
         for (const ship of ships.values()) {
-          if (ship.hp <= 0 || ship.id === bomb.owner) continue;
+          if (ship.hp <= 0) continue;
           const dist = Math.hypot(ship.x - bomb.x, ship.z - bomb.z);
           if (dist >= BOMB_RADIUS) continue;
           const amount = BOMB_DAMAGE * (1 - dist / BOMB_RADIUS);
@@ -876,6 +1052,14 @@ function reap() {
   for (const ship of [...ships.values()]) {
     if (ship.hp > 0 || sinking(ship)) continue;
     if (ship.bot) {
+      ships.delete(ship.id);
+      continue;
+    }
+    const human = humanById(ship.id);
+    if (human?.away) {
+      const index = humans.findIndex((item) => item.id === ship.id);
+      if (index >= 0) humans.splice(index, 1);
+      sockets.delete(ship.id);
       ships.delete(ship.id);
       continue;
     }
@@ -905,6 +1089,7 @@ function snapshot(human, events = []) {
     id: human.id,
     seat: human.seat,
     ahead: human.ahead,
+    queue: humans.filter((item) => item.seat === "queue").length,
     kills: mine?.kills ?? 0,
     feed,
     events,
@@ -921,6 +1106,7 @@ function snapshot(human, events = []) {
       kills: ship.kills,
       score: ship.score || 0,
       born: ship.born || 0,
+      away: Boolean(humanById(ship.id)?.away),
     })),
     torpedoes: torpedoes.map((fish) => ({
       x: fish.x,
@@ -930,14 +1116,47 @@ function snapshot(human, events = []) {
       owner: fish.owner,
     })),
     mines: mines.map((mine) => ({ x: mine.x, z: mine.z, owner: mine.owner })),
+    chutes: chutes.map((chute) => ({
+      id: chute.id,
+      x: chute.x,
+      y: chute.y,
+      z: chute.z,
+      name: chute.name,
+      falling: chute.falling,
+    })),
     skybombs: skybombs.map((bomb) => ({ x: bomb.x, y: bomb.y, z: bomb.z })),
   };
 }
 
 function applyInput(human, input) {
   const ship = ships.get(human.id);
-  if (!ship || human.seat !== "play" || ship.hp <= 0) {
+  if (!ship || human.seat !== "play") {
     human.jet = null;
+    return;
+  }
+  if (ship.hp <= 0) {
+    const reported = readPlane(input);
+    if (!human.jet || !reported || reported === false) {
+      human.jet = null;
+      ship.cruiseLock = 0;
+      return;
+    }
+    const ny = Math.min(reported.ny, -0.55);
+    const flat = Math.hypot(reported.nx, reported.nz) || 1;
+    const scale = Math.sqrt(Math.max(0.0001, 1 - ny * ny));
+    human.jet.x = reported.x;
+    human.jet.y = reported.y;
+    human.jet.z = reported.z;
+    human.jet.nx = (reported.nx / flat) * scale;
+    human.jet.ny = ny;
+    human.jet.nz = (reported.nz / flat) * scale;
+    human.jet.vx = reported.vx;
+    human.jet.vy = reported.vy;
+    human.jet.vz = reported.vz;
+    human.jet.gun = false;
+    human.jet.bomb = false;
+    human.jet.at = Date.now();
+    if (reported.y < 1.4) human.jet = null;
     return;
   }
   ship.throttle = Math.max(-1, Math.min(1, Number(input.throttle) || 0));
@@ -972,6 +1191,7 @@ setInterval(() => {
     stepPlanes(TICK);
     stepCrashes(Date.now());
     stepWeapons(TICK);
+    stepSeaChutes(TICK);
     stepSkybombs(TICK);
     reap();
     acc -= TICK;
@@ -991,48 +1211,133 @@ function dropAtom() {
   beginClear(doomed);
 }
 
+function freshHuman() {
+  return {
+    id: `p-${Math.random().toString(36).slice(2, 10)}`,
+    token: `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`,
+    name: "Carrier",
+    seat: "watch",
+    ahead: 0,
+    away: false,
+    mineEdge: false,
+    torpedoEdge: false,
+    atomEdge: false,
+    jet: null,
+    jetNote: "",
+    heard: 0,
+    crashRounds: 5,
+    jetSince: 0,
+    jetCrash: false,
+    jetPrev: null,
+    retire: () => {},
+    dropAt: 0,
+    healAt: 0,
+  };
+}
+
+function sendWelcome(socket, human, extra = {}) {
+  send(socket, {
+    ...snapshot(human),
+    t: "welcome",
+    resume: human.seat === "play" ? human.token : "",
+    resumed: Boolean(extra.resumed),
+    resumeMiss: extra.resumeMiss || "",
+  });
+}
+
 function attach(socket) {
-  const id = `p-${Math.random().toString(36).slice(2, 10)}`;
-  const human = { id, name: "Carrier", seat: "watch", ahead: 0, mineEdge: false, torpedoEdge: false, atomEdge: false, jet: null, jetNote: "", heard: 0, crashRounds: 5, jetSince: 0, jetCrash: false, jetPrev: null };
+  let human = freshHuman();
+  let retired = false;
+  human.retire = () => {
+    retired = true;
+  };
   humans.push(human);
-  sockets.set(id, socket);
+  sockets.set(human.id, socket);
   assignSeats();
-  send(socket, { ...snapshot(human), t: "welcome" });
+
+  const claim = (token) => {
+    if (!token || typeof token !== "string") return "gone";
+    const old = humans.find((item) => item !== human && item.token === token);
+    if (!old) return "gone";
+    const ship = ships.get(old.id);
+    if (!ship || ship.hp <= 0) return "gone";
+    if (!old.away && old.heard && Date.now() - old.heard < 2000) return "busy";
+    old.retire?.();
+    const oldSocket = sockets.get(old.id);
+    sockets.delete(human.id);
+    const index = humans.indexOf(human);
+    if (index >= 0) humans.splice(index, 1);
+    ships.delete(human.id);
+    if (oldSocket && oldSocket !== socket) {
+      try {
+        oldSocket.close();
+      } catch {
+        /* already closing */
+      }
+    }
+    human = old;
+    human.away = false;
+    human.heard = Date.now();
+    human.retire = () => {
+      retired = true;
+    };
+    sockets.set(human.id, socket);
+    return "ok";
+  };
+
+  const promote = (name) => {
+    human.name = claimName(name, human.id);
+    human.seat = "play";
+    human.away = false;
+    const index = humans.indexOf(human);
+    if (index > 0) {
+      humans.splice(index, 1);
+      humans.unshift(human);
+    }
+  };
+
   socket.on("message", (raw) => {
     try {
       const msg = JSON.parse(String(raw));
       if (msg.t === "hello" && typeof msg.name === "string") {
-        if (msg.watch) {
-          human.seat = "watch";
-          human.name = "Spectator";
-          if (ships.has(id)) ships.delete(id);
-        } else {
-          human.name = claimName(msg.name, id);
-          human.seat = "play";
-          const index = humans.indexOf(human);
-          if (index > 0) {
-            humans.splice(index, 1);
-            humans.unshift(human);
+        let resumed = false;
+        let resumeMiss = "";
+        const wantsSeat = !msg.watch && typeof msg.resume === "string" && msg.resume;
+        if (wantsSeat) {
+          const result = claim(msg.resume);
+          resumed = result === "ok";
+          if (!resumed) resumeMiss = result;
+        }
+        if (!resumed) {
+          if (msg.watch || wantsSeat) {
+            human.seat = "watch";
+            human.name = "Spectator";
+            human.away = false;
+            if (ships.has(human.id)) ships.delete(human.id);
+          } else {
+            promote(msg.name);
           }
         }
         assignSeats();
-        const ship = ships.get(id);
-        if (ship) ship.name = human.name;
+        const ship = ships.get(human.id);
+        if (ship && !resumed) ship.name = human.name;
+        sendWelcome(socket, human, { resumed, resumeMiss });
       }
       if (msg.t === "deploy" && typeof msg.name === "string") {
-        human.name = claimName(msg.name, id);
-        human.seat = "play";
-        const index = humans.indexOf(human);
-        if (index > 0) {
-          humans.splice(index, 1);
-          humans.unshift(human);
+        let resumed = false;
+        if (typeof msg.resume === "string" && msg.resume) {
+          const result = claim(msg.resume);
+          resumed = result === "ok";
         }
+        if (!resumed) promote(msg.name);
         assignSeats();
-        const ship = ships.get(id);
-        if (ship) ship.name = human.name;
+        const ship = ships.get(human.id);
+        if (ship && !resumed) ship.name = human.name;
+        sendWelcome(socket, human, { resumed, resumeMiss: "" });
       }
       if (msg.t === "in") {
         human.heard = Date.now();
+        if (human.away) human.away = false;
         if (typeof msg.crashRounds === "number" && Number.isFinite(msg.crashRounds)) {
           human.crashRounds = Math.max(0, Math.min(20, Math.round(msg.crashRounds)));
         }
@@ -1045,9 +1350,15 @@ function attach(socket) {
         if (typeof msg.botDrive === "number" && Number.isFinite(msg.botDrive)) botDrive = Math.max(0.35, Math.min(2, msg.botDrive));
         if (typeof msg.botAim === "number" && Number.isFinite(msg.botAim)) botAim = Math.max(0.25, Math.min(2.5, msg.botAim));
         if (typeof msg.botNerve === "number" && Number.isFinite(msg.botNerve)) botNerve = Math.max(0.35, Math.min(2.5, msg.botNerve));
-        if (typeof msg.jetCrash === "string" && msg.jetCrash.includes(">")) {
-          const [byId, victimId] = msg.jetCrash.split(">");
-          if (byId && victimId) awardJetCrash(byId, victimId, human.crashRounds);
+        if (msg.drop && typeof msg.drop === "object") {
+          const x = Number(msg.drop.x);
+          const y = Number(msg.drop.y);
+          const z = Number(msg.drop.z);
+          if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && Date.now() - (human.dropAt || 0) > 400) {
+            human.dropAt = Date.now();
+            const named = ships.get(human.id);
+            dropChute(human.id, named?.name || human.name, x, y, z);
+          }
         }
         const atomDown = Boolean(msg.atom) && !human.atomEdge;
         human.atomEdge = Boolean(msg.atom);
@@ -1063,19 +1374,63 @@ function attach(socket) {
             const gain = MAX_HP * (healed.hp > 0 ? (msg.heal === "raft" ? 0.33 : 0.066) : 0);
             healed.hp = Math.min(MAX_HP, healed.hp + gain);
             ledger.note(tick, "heal", { ship: healed.id, name: healed.name, hp: healed.hp, cause: msg.heal });
+            if (msg.heal === "chute") {
+              const taken = takeChute(
+                human,
+                Number(msg.chuteId) || 0,
+                typeof msg.chuteOwner === "string" ? msg.chuteOwner : "",
+              );
+              if (taken) {
+                ledger.note(tick, "pickup", {
+                  ship: healed.id,
+                  name: taken.name,
+                  hp: healed.hp,
+                  by: healed.id,
+                  byName: healed.name,
+                });
+              }
+            }
           }
         }
         applyInput(human, { ...msg, mine: mineDown, torpedo: torpedoDown });
+        if (typeof msg.jetCrash === "string" && msg.jetCrash.includes(">") && human.jet && !human.jetCrash) {
+          const [byId, victimId] = msg.jetCrash.split(">");
+          const victim = ships.get(victimId);
+          const armed = human.jetSince && Date.now() - human.jetSince >= 750;
+          if (byId === human.id && victim && armed && jetHitsShip(human.jet, victim)) {
+            awardJetCrash(byId, victimId, human.crashRounds);
+            human.jetCrash = true;
+          }
+        }
       }
     } catch {
       /* ignore a bad frame */
     }
   });
   const drop = () => {
-    sockets.delete(id);
-    const index = humans.findIndex((item) => item.id === id);
-    if (index >= 0) humans.splice(index, 1);
-    ships.delete(id);
+    if (retired) return;
+    sockets.delete(human.id);
+    const ship = ships.get(human.id);
+    const keep = ship && human.seat === "play" && (ship.hp > 0 || sinking(ship));
+    if (!keep) {
+      const index = humans.findIndex((item) => item.id === human.id);
+      if (index >= 0) humans.splice(index, 1);
+      if (ship) ships.delete(human.id);
+      assignSeats();
+      return;
+    }
+    human.away = true;
+    human.heard = 0;
+    human.jet = null;
+    human.jetSince = 0;
+    human.jetCrash = false;
+    if (ship.hp > 0) {
+      ship.steer = 0;
+      ship.wantBoost = false;
+      ship.boost = false;
+      ship.throttle = 0.75;
+      ship.cruiseLock = 0;
+    }
     assignSeats();
   };
   socket.on("close", drop);

@@ -42,6 +42,9 @@ export type RemoteCarrier = {
   dormant: boolean;
   /** Name card hides the moment this hull is the deploy target. */
   doomed: boolean;
+  /** Seat is held, but the browser is gone. AA fires on its own. */
+  away: boolean;
+  aaWait: number;
 };
 
 export type Sortie = {
@@ -103,6 +106,8 @@ export const peers: RemoteCarrier[] = [
     bot: true,
     dormant: false,
     doomed: false,
+    away: false,
+    aaWait: 0,
   },
   {
     id: "p-saltline",
@@ -137,6 +142,8 @@ export const peers: RemoteCarrier[] = [
     bot: true,
     dormant: false,
     doomed: false,
+    away: false,
+    aaWait: 0,
   },
   {
     id: "p-keel",
@@ -171,6 +178,8 @@ export const peers: RemoteCarrier[] = [
     bot: true,
     dormant: false,
     doomed: false,
+    away: false,
+    aaWait: 0,
   },
 ];
 
@@ -295,7 +304,26 @@ function stepSorties(dt: number, time: number) {
     const sortie = sorties[index];
     if (!peer || !sortie) continue;
     if (peer.hp <= 0) {
-      sortie.live = false;
+      if (peer.humanId && !peer.bot) continue;
+      if (!sortie.live) continue;
+      sortie.pitch = Math.max(-1.15, sortie.pitch - dt * 1.05);
+      sortie.pitchRate = 0;
+      sortie.yawRate = 0;
+      const dive = Math.cos(sortie.pitch);
+      sortie.nx = -Math.sin(sortie.yaw) * dive;
+      sortie.ny = Math.sin(sortie.pitch);
+      sortie.nz = -Math.cos(sortie.yaw) * dive;
+      const pace = tune.speed * 0.72;
+      sortie.x += sortie.nx * pace * dt;
+      sortie.y += sortie.ny * pace * dt;
+      sortie.z += sortie.nz * pace * dt;
+      const water = waveHeight(sortie.x, sortie.z, time);
+      const struck = sortie.y < 22 ? sortieStrike(sortie, dt, time, peer.id) : "";
+      if (struck && peer.humanId) reportJetCrash(peer.humanId, struck);
+      if (struck || sortie.y < water + 0.8) {
+        spawnMote(splashes, sortie.x, Math.max(water, 0.4), sortie.z, 0, 3, 0, 1);
+        sortie.live = false;
+      }
       continue;
     }
     if (peer.humanId && !peer.bot) continue;
@@ -317,7 +345,7 @@ function stepSorties(dt: number, time: number) {
     if (!sortie.live) continue;
     sortie.age += dt;
     if (sortie.age > tune.flight) {
-      ejectPilot(sortie.x, sortie.y, sortie.z);
+      ejectPilot(sortie.x, sortie.y, sortie.z, peer.name);
       playEject();
       sortie.live = false;
       peer.launchIn = LAUNCH_COOLDOWN * 1.8;
@@ -543,9 +571,19 @@ export function stepPeers(dt: number, time: number) {
       peer.sunkAge += dt;
       peer.speed = 0;
       const sortie = sorties[index];
-      if (sortie?.live) {
-        ejectPilot(sortie.x, sortie.y, sortie.z);
-        playEject();
+      const pose = peer.humanId ? poses.get(peer.humanId) : null;
+      if (pose?.jet && sortie) {
+        sortie.live = true;
+        sortie.x = pose.jet.x;
+        sortie.y = pose.jet.y;
+        sortie.z = pose.jet.z;
+        sortie.nx = pose.jet.nx;
+        sortie.ny = pose.jet.ny;
+        sortie.nz = pose.jet.nz;
+        sortie.yaw = pose.jet.yaw;
+        sortie.pitch = pose.jet.pitch;
+        sortie.roll = pose.jet.roll;
+      } else if (sortie && peer.humanId && !peer.bot) {
         sortie.live = false;
       }
       if (peer.humanId) {

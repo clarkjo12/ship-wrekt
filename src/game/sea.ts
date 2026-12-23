@@ -2,7 +2,7 @@ import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, splashes, tune, wreck, dropRaft, botTune, botLevel, takeAtom, takeJetCrash } from "@/game/sim";
+import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, splashes, tune, wreck, dropRaft, botTune, botLevel, takeAtom, takeJetCrash, takeChuteDrop, syncChutes, clearOwnedMines, clearOwnedChutes } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -16,6 +16,7 @@ export type SeaShip = {
   kills?: number;
   score?: number;
   born?: number;
+  away?: boolean;
 };
 
 export type SeaOrdnance = {
@@ -56,6 +57,7 @@ export const sea = {
   tick: 0,
   seat: "play" as "play" | "queue" | "watch",
   ahead: 0,
+  queue: 0,
   ships: [] as SeaShip[],
   jets: [] as SeaJet[],
   skybombs: [] as SeaSkybomb[],
@@ -109,6 +111,7 @@ function showShips(list: SeaShip[]) {
     peer.kills = item.kills ?? peer.kills ?? 0;
     peer.score = item.score ?? peer.score ?? 0;
     peer.born = item.born ?? peer.born ?? 0;
+    peer.away = Boolean(item.away);
     const flown = sea.jets.find((jet) => jet.id === item.id);
     pushPose(item.id, {
       name: item.name,
@@ -280,7 +283,7 @@ export function glideFrame(dt: number) {
 
 const heldHp = new Map<string, number>();
 const heldAt = new Map<string, { x: number; z: number }>();
-const healQueue: string[] = [];
+const healQueue: Array<{ kind: string; owner: string; id: number }> = [];
 
 function holdHp(id: string, reported: number, x = 0, z = 0) {
   const prev = heldHp.get(id);
@@ -328,11 +331,16 @@ export function noteLocal(kind: string, fields: Record<string, string | number>)
 }
 
 function hitLine(item: SeaEvent) {
-  if (item.kind === "gun-hit" || item.cause === "rim") return "";
+  if (item.kind === "gun-hit" || item.cause === "rim" || item.kind === "splash" || item.kind === "heal") return "";
+  if (item.kind === "pickup") {
+    const by = item.byName || "Someone";
+    const name = item.name || "a pilot";
+    return `${by} picked up ${name}'s parachute`;
+  }
   if (item.kind === "crash") {
     const by = item.byName || "A jet";
     const name = item.name || "a carrier";
-    return by === name ? `${by}'s jet crashed into their own deck` : `${by}'s jet flew into ${name}`;
+    return by === name ? `${by} crashed into ${by}` : `${by}'s jet flew into ${name}`;
   }
   const weapon =
     item.kind === "bomb-hit" ? "a bomb" : item.cause === "mine" ? "a mine" : item.cause === "torpedo" ? "a torpedo" : "";
@@ -359,6 +367,13 @@ function rememberShare(items: SeaEvent[] | undefined) {
       playBomb();
     }
     if (item.kind === "heal" && item.ship && typeof item.hp === "number") liftHp(item.ship, item.hp);
+    if (item.kind === "splash" && Number.isFinite(item.x) && Number.isFinite(item.z)) {
+      const x = item.x ?? 0;
+      const z = item.z ?? 0;
+      spawnMote(splashes, x, 1.3, z, 0, 6, 0, 1.05);
+      spawnMote(splashes, x, 0.8, z, 2.4, 2, -1.6, 0.7);
+      playStrike(0.45);
+    }
     const line = hitLine(item);
     const dead = typeof item.hp === "number" && item.hp <= 0;
     if (line) notePlaneDown(item.byName || "Sea", item.name || "a carrier", dead ? `${line}, and it sunk!` : line);
@@ -418,11 +433,11 @@ function rememberFeed(items: Array<{ id: number; killer: string; victim: string 
 }
 
 /** A raft heal is applied on the ship you can see, then confirmed by the server. */
-export function grantPack(fraction = 0.33) {
+export function grantPack(fraction = 0.33, owner = "", chuteId = 0) {
   const gain = ship.maxHp * fraction;
   ship.hp = Math.min(ship.maxHp, ship.hp + gain);
   ship.pack += gain;
-  healQueue.push(fraction >= 0.2 ? "raft" : "chute");
+  healQueue.push({ kind: fraction >= 0.2 ? "raft" : "chute", owner, id: chuteId });
 }
 
 function applyWorld(data: {
@@ -430,6 +445,7 @@ function applyWorld(data: {
   tick?: number;
   seat?: "play" | "queue" | "watch";
   ahead?: number;
+  queue?: number;
   kills?: number;
   feed?: Array<{ id: number; killer: string; victim: string }>;
   events?: SeaEvent[];
@@ -438,11 +454,16 @@ function applyWorld(data: {
   ships?: SeaShip[];
   torpedoes?: SeaOrdnance["torpedoes"];
   mines?: SeaOrdnance["mines"];
+  chutes?: Array<{ id: number; x: number; y: number; z: number; name: string; falling: boolean }>;
+  resume?: string;
+  resumed?: boolean;
+  resumeMiss?: string;
 }) {
   if (data.id) sea.id = data.id;
   if (typeof data.tick === "number") sea.tick = data.tick;
   sea.seat = data.seat === "queue" || data.seat === "watch" ? data.seat : "play";
   sea.ahead = data.ahead ?? 0;
+  sea.queue = data.queue ?? 0;
   sea.ships = data.ships ?? [];
   sea.jets = data.jets ?? [];
   sea.skybombs = data.skybombs ?? [];
@@ -450,6 +471,13 @@ function applyWorld(data: {
     torpedoes: data.torpedoes ?? [],
     mines: data.mines ?? [],
   };
+  if (data.chutes) syncChutes(data.chutes);
+  for (const item of sea.ships) {
+    if (item.hp <= 0) {
+      clearOwnedChutes(item.name);
+      clearOwnedMines(item.name);
+    }
+  }
   sea.on = true;
   lobby.seat = sea.seat === "watch" ? "queue" : sea.seat;
   lobby.ahead = sea.ahead;
@@ -477,6 +505,8 @@ function sendInput(ws: WebSocket, forced = false) {
   const parked = forced || document.hidden;
   const controls = parked ? null : readControls();
   const flying = shot.active;
+  const drop = takeChuteDrop();
+  const heal = healQueue.shift();
   const plane = flying
     ? {
         x: shot.x,
@@ -508,7 +538,10 @@ function sendInput(ws: WebSocket, forced = false) {
       botNerve: botLevel(botTune.ships),
       atom: takeAtom(),
       jetCrash: takeJetCrash(),
-      heal: healQueue.shift() || "",
+      heal: heal?.kind || "",
+      chuteOwner: heal?.owner || "",
+      chuteId: heal?.id || 0,
+      drop,
       plane,
     }),
   );
@@ -517,6 +550,36 @@ function sendInput(ws: WebSocket, forced = false) {
 let wantDeploy: string | null = null;
 let reconnects = 0;
 let reconnectTimer = 0;
+
+const SEAT_KEY = "ship-wrekt-seat";
+
+export function readSeat() {
+  try {
+    return localStorage.getItem(SEAT_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeSeat(token: string) {
+  try {
+    if (token) localStorage.setItem(SEAT_KEY, token);
+  } catch {
+    /* private mode */
+  }
+}
+
+function clearSeat() {
+  try {
+    localStorage.removeItem(SEAT_KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
+export function hasSeat() {
+  return Boolean(readSeat());
+}
 
 export function connectSea(name: string, watch = false) {
   if (socket && socket.readyState !== WebSocket.CLOSED) return;
@@ -527,20 +590,47 @@ export function connectSea(name: string, watch = false) {
   }, 2000);
   const hello = () => {
     window.clearTimeout(fail);
+    const token = readSeat();
     if (wantDeploy) {
-      ws.send(JSON.stringify({ t: "deploy", name: wantDeploy }));
+      ws.send(JSON.stringify({ t: "deploy", name: wantDeploy, resume: token }));
       wantDeploy = null;
       return;
     }
-    ws.send(JSON.stringify({ t: "hello", name, watch }));
+    if ((!watch || ship.started) && token) {
+      ws.send(JSON.stringify({ t: "hello", name: ship.name || name, watch: false, resume: token }));
+      return;
+    }
+    ws.send(JSON.stringify({ t: "hello", name, watch: true }));
   };
   ws.onopen = hello;
   ws.onmessage = (event) => {
     try {
-      const data = JSON.parse(String(event.data)) as { t?: string };
+      const data = JSON.parse(String(event.data)) as {
+        t?: string;
+        resume?: string;
+        resumed?: boolean;
+        resumeMiss?: string;
+        seat?: string;
+        id?: string;
+        ships?: SeaShip[];
+      };
       if (data.t === "welcome" || data.t === "world") {
         reconnects = 0;
         applyWorld(data as never);
+      }
+      if (data.t === "welcome") {
+        if (data.resume && data.seat === "play") writeSeat(data.resume);
+        if (data.resumeMiss === "gone") clearSeat();
+        if (data.resumed) {
+          const me = data.ships?.find((item) => item.id === data.id);
+          const resumedName = me?.name || "";
+          if (resumedName) {
+            ship.name = resumedName;
+            ship.pendingDrop = false;
+            ship.started = true;
+            window.dispatchEvent(new CustomEvent("keel-resume", { detail: { name: resumedName } }));
+          }
+        }
       }
     } catch {
       /* ignore */
@@ -558,7 +648,9 @@ export function connectSea(name: string, watch = false) {
     if (reconnects >= 6) return;
     reconnects += 1;
     window.clearTimeout(reconnectTimer);
-    reconnectTimer = window.setTimeout(() => connectSea(name, watch), 400);
+    const token = readSeat();
+    const back = Boolean(ship.started && token);
+    reconnectTimer = window.setTimeout(() => connectSea(back ? ship.name : name, back ? false : watch), 400);
   };
   if (!timer) {
     timer = window.setInterval(() => {
@@ -570,8 +662,9 @@ export function connectSea(name: string, watch = false) {
 
 export function deploySea(name: string) {
   wantDeploy = name;
+  const token = readSeat();
   if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ t: "deploy", name }));
+    socket.send(JSON.stringify({ t: "deploy", name, resume: token }));
     wantDeploy = null;
     return true;
   }

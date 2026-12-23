@@ -213,6 +213,7 @@ export function hurtPlayer(amount: number, by = "You", blow = "") {
     notePlaneDown(ranked.killer, ship.name, line);
     dropRaft(ship.x, ship.z);
     clearOwnedMines(ship.name);
+    clearOwnedChutes(ship.name);
     return true;
   }
   return false;
@@ -237,6 +238,7 @@ export function hurtPeer(
     postKill(peer.name, book, blow);
     dropRaft(peer.x, peer.z);
     clearOwnedMines(peer.name);
+    clearOwnedChutes(peer.name);
     return true;
   }
   return false;
@@ -430,6 +432,8 @@ export type Chute = {
   vx: number;
   vz: number;
   age: number;
+  owner: string;
+  serverId: number;
 };
 
 export const chutes: Chute[] = Array.from({ length: 6 }, () => ({
@@ -441,9 +445,19 @@ export const chutes: Chute[] = Array.from({ length: 6 }, () => ({
   vx: 0,
   vz: 0,
   age: 0,
+  owner: "",
+  serverId: 0,
 }));
 
-export function ejectPilot(x: number, y: number, z: number) {
+let pendingChute: { x: number; y: number; z: number } | null = null;
+
+export function takeChuteDrop() {
+  const value = pendingChute;
+  pendingChute = null;
+  return value;
+}
+
+export function ejectPilot(x: number, y: number, z: number, owner = ship.name, report = false) {
   let slot = chutes.find((chute) => !chute.live);
   if (!slot) slot = chutes.reduce((older, chute) => (chute.age > older.age ? chute : older));
   slot.live = true;
@@ -454,6 +468,48 @@ export function ejectPilot(x: number, y: number, z: number) {
   slot.z = z;
   slot.vx = (Math.random() - 0.5) * 6;
   slot.vz = (Math.random() - 0.5) * 6;
+  slot.owner = owner || ship.name;
+  slot.serverId = 0;
+  if (report) pendingChute = { x, y, z };
+}
+
+export function clearOwnedChutes(owner: string) {
+  if (!owner) return;
+  for (const chute of chutes) {
+    if (chute.owner === owner) chute.live = false;
+  }
+}
+
+export function syncChutes(
+  list: Array<{ id: number; x: number; y: number; z: number; name: string; falling: boolean }>,
+) {
+  const ids = new Set(list.map((item) => item.id));
+  for (const chute of chutes) {
+    if (chute.serverId && !ids.has(chute.serverId)) chute.live = false;
+  }
+  for (const item of list) {
+    let slot = chutes.find((chute) => chute.serverId === item.id);
+    if (!slot) {
+      slot = chutes.find(
+        (chute) =>
+          chute.live &&
+          !chute.serverId &&
+          chute.owner === item.name &&
+          Math.hypot(chute.x - item.x, chute.z - item.z) < 14,
+      );
+    }
+    if (!slot) slot = chutes.find((chute) => !chute.live);
+    if (!slot) slot = chutes.reduce((older, chute) => (chute.age > older.age ? chute : older));
+    slot.live = true;
+    slot.serverId = item.id;
+    slot.owner = item.name;
+    slot.falling = item.falling;
+    slot.x = item.x;
+    slot.y = item.y;
+    slot.z = item.z;
+    slot.vx = 0;
+    slot.vz = 0;
+  }
 }
 
 export const FLIGHT_LIMIT = 30;
@@ -594,6 +650,8 @@ export const shot = {
   burst: 0,
   hp: JET_HP,
   maxHp: JET_HP,
+  /** Pilot left. The empty jet nose-dives and does not drop a chute. */
+  abandoned: false,
 };
 
 export type Mote = {
@@ -806,6 +864,7 @@ export function clearTorpedoes() {
 export function clearFlight() {
   if (shot.active) ship.launchWait = LAUNCH_COOLDOWN;
   shot.active = false;
+  shot.abandoned = false;
   shot.left = 0;
   shot.gunWait = 0;
   shot.bombWait = 0;

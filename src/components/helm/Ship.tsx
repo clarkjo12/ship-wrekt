@@ -25,6 +25,7 @@ import {
   chutes,
   clearFlight,
   clearMines,
+  clearOwnedChutes,
   clearOwnedMines,
   clearTorpedoes,
   dropRaft,
@@ -214,7 +215,7 @@ function crashJet(sortie: Sortie, time: number, killer: string) {
   if (owner) owner.launchIn = LAUNCH_COOLDOWN;
   const water = waveHeight(sortie.x, sortie.z, time);
   spawnMote(splashes, sortie.x, Math.max(water + 0.2, 0.4), sortie.z, 0, 0, 0, 0.9);
-  ejectPilot(sortie.x, sortie.y, sortie.z);
+  ejectPilot(sortie.x, sortie.y, sortie.z, owner?.name || "Jet");
   playEject();
   notePlaneDown(killer, owner?.name ?? "Jet");
 }
@@ -226,7 +227,7 @@ function strikeJet(round: (typeof rounds)[number], time: number) {
     shot.hp -= tune.gunDamage;
     playStrike(1.9);
     if (shot.hp <= 0) {
-      ejectPilot(shot.x, shot.y, shot.z);
+      ejectPilot(shot.x, shot.y, shot.z, ship.name, true);
       playEject();
       notePlaneDown(round.owner || "Jet", ship.name);
       clearFlight();
@@ -247,7 +248,15 @@ function strikeJet(round: (typeof rounds)[number], time: number) {
   return false;
 }
 
-function fireAa(px: number, py: number, pz: number, right: THREE.Vector3, target: Sortie) {
+function fireAa(
+  px: number,
+  py: number,
+  pz: number,
+  right: THREE.Vector3,
+  target: { x: number; y: number; z: number },
+  owner = ship.name,
+  lethalChance = 0.1,
+) {
   const ox = px + right.x * 3.4;
   const oy = py + 6.2;
   const oz = pz + right.z * 3.4;
@@ -258,7 +267,7 @@ function fireAa(px: number, py: number, pz: number, right: THREE.Vector3, target
   dx /= len;
   dy /= len;
   dz /= len;
-  const lethal = Math.random() < 0.1;
+  const lethal = Math.random() < lethalChance;
   if (!lethal) {
     const kick = 0.32 + Math.random() * 0.28;
     const sign = Math.random() < 0.5 ? 1 : -1;
@@ -284,9 +293,41 @@ function fireAa(px: number, py: number, pz: number, right: THREE.Vector3, target
     1.15,
     false,
     lethal,
-    ship.name,
+    owner,
     4,
   );
+}
+
+function nearestAir(x: number, y: number, z: number, range: number, includePlayer: boolean) {
+  let best: { x: number; y: number; z: number } | null = null;
+  let bestD = range;
+  const consider = (px: number, py: number, pz: number) => {
+    const dist = Math.hypot(px - x, py - y, pz - z);
+    if (dist < bestD) {
+      best = { x: px, y: py, z: pz };
+      bestD = dist;
+    }
+  };
+  if (includePlayer && shot.active) consider(shot.x, shot.y, shot.z);
+  for (const sortie of sorties) {
+    if (!sortie.live) continue;
+    consider(sortie.x, sortie.y, sortie.z);
+  }
+  return best;
+}
+
+const PIER_COLS = [-16.5, -5.5, 5.5, 16.5].map((z) => ({ x: 34, z: -42 + z }));
+
+function hitsPierColumn(x0: number, z0: number, x1: number, z1: number) {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const len2 = dx * dx + dz * dz;
+  for (const col of PIER_COLS) {
+    let t = 0;
+    if (len2 > 1e-8) t = Math.max(0, Math.min(1, ((col.x - x0) * dx + (col.z - z0) * dz) / len2));
+    if (Math.hypot(x0 + dx * t - col.x, z0 + dz * t - col.z) <= 1.15) return true;
+  }
+  return false;
 }
 
 const SHIP_BOXES = CARRIER_BOXES;
@@ -488,6 +529,30 @@ function stepTorpedoes(dt: number, time: number) {
     fish.x += fish.vx * dt;
     fish.z += fish.vz * dt;
     fish.y = waveHeight(fish.x, fish.z, time) + 0.35;
+    if (hitsPierColumn(x0, z0, fish.x, fish.z)) {
+      fish.live = false;
+      spawnMote(splashes, fish.x, fish.y, fish.z, 0, 2.2, 0, 0.9);
+      continue;
+    }
+    for (const other of torpedoes) {
+      if (other === fish || !other.live) continue;
+      if (Math.hypot(other.x - fish.x, other.z - fish.z) > 3.2) continue;
+      other.live = false;
+      fish.live = false;
+      spawnMote(splashes, (fish.x + other.x) * 0.5, fish.y, (fish.z + other.z) * 0.5, 0, 3, 0, 1);
+      break;
+    }
+    if (!fish.live) continue;
+    if (sea.on) {
+      const met = sea.ordnance.torpedoes.some(
+        (other) => other.owner !== sea.id && Math.hypot(other.x - fish.x, other.z - fish.z) <= 3.2,
+      );
+      if (met) {
+        fish.live = false;
+        spawnMote(splashes, fish.x, fish.y, fish.z, 0, 3, 0, 1);
+        continue;
+      }
+    }
     if (Math.hypot(fish.x, fish.z) > WORLD_R) {
       fish.live = false;
       spawnMote(splashes, fish.x, fish.y, fish.z, 0, 1.4, 0, 0.7);
@@ -577,7 +642,7 @@ function burstMine(mine: (typeof mines)[number], time: number) {
     playBomb();
     return;
   }
-  const line = victim === layer ? `${victim} ran into their own mine` : `${layer} hit ${victim} with a mine`;
+  const line = `${layer} hit ${victim} with a mine`;
   const sunk = sea.on
     ? false
     : victim === ship.name
@@ -842,6 +907,7 @@ export function Ship() {
         run.fallAge = 0;
         notePlaneDown("Falls", ship.name, `${ship.name} crashed into the falls`);
         clearOwnedMines(ship.name);
+        clearOwnedChutes(ship.name);
         run.score = run.aliveTime;
         clearFlight();
         playFallSplash();
@@ -851,7 +917,8 @@ export function Ship() {
         wreck.sunkBy = wreck.sunkBy === "—" ? "Sea" : wreck.sunkBy;
         wreck.lived = run.aliveTime;
         clearOwnedMines(ship.name);
-        clearFlight();
+        clearOwnedChutes(ship.name);
+        if (shot.active) shot.abandoned = true;
       }
     }
     if (
@@ -906,6 +973,7 @@ export function Ship() {
       run.fallAge = 0;
       notePlaneDown("Falls", ship.name, `${ship.name} crashed into the falls`);
       clearOwnedMines(ship.name);
+      clearOwnedChutes(ship.name);
       run.score = run.aliveTime;
       clearFlight();
       playFallSplash();
@@ -1022,12 +1090,22 @@ export function Ship() {
         respawned = true;
       }
       if (shot.active) {
-        if (edges.launch) clearFlight();
+        if (edges.launch && !shot.abandoned && !wreck.sinking) {
+          ejectPilot(shot.x, shot.y, shot.z, ship.name, true);
+          playEject();
+          clearFlight();
+        }
       } else if (edges.launch && ship.launchWait <= 0 && !run.falling && !wreck.sinking) {
         const signed = vx * forward.x + vz * forward.z;
-        ship.holdSpeed =
-          signed < -1 || ship.throttle < -0.15 ? Math.min(signed, -4) : Math.max(signed, 8);
+        if (signed < -1 || ship.throttle < -0.15) {
+          ship.holdSpeed = ship.boosting ? -26 : Math.max(-26, Math.min(signed, -4));
+        } else if (ship.boosting || signed > 26) {
+          ship.holdSpeed = 26;
+        } else {
+          ship.holdSpeed = Math.min(26, Math.max(signed, 8));
+        }
         shot.active = true;
+        shot.abandoned = false;
         shot.age = 0;
         shot.left = tune.flight;
         shot.yaw = Math.atan2(-forward.x, -forward.z);
@@ -1117,9 +1195,15 @@ export function Ship() {
         shot.yaw += shot.yawRate * dt;
         if (Math.abs(pitchInput) > 0.05) shot.levelWait = tune.levelWait;
         else shot.levelWait = Math.max(0, shot.levelWait - dt);
-        if (shot.levelWait <= 0) shot.pitch = THREE.MathUtils.damp(shot.pitch, 0, tune.levelRate, dt);
-        const spool = ship.boosting ? 1 : 0;
+        if (shot.levelWait <= 0 && !shot.abandoned) shot.pitch = THREE.MathUtils.damp(shot.pitch, 0, tune.levelRate, dt);
+        const spool = ship.boosting && !shot.abandoned ? 1 : 0;
         shot.boostMix += (spool - shot.boostMix) * Math.min(1, dt * tune.spool);
+        if (shot.abandoned || wreck.sinking) {
+          shot.abandoned = true;
+          shot.pitch = Math.max(-1.15, shot.pitch - dt * 1.05);
+          shot.pitchRate = 0;
+          shot.yawRate = 0;
+        }
         aimNose();
         shot.x += shot.vx * dt;
         shot.y += shot.vy * dt;
@@ -1156,12 +1240,12 @@ export function Ship() {
           }
           aimNose();
         }
-        if (shot.active && shot.age >= tune.flight) {
-          ejectPilot(shot.x, shot.y, shot.z);
+        if (shot.active && !shot.abandoned && shot.age >= tune.flight) {
+          ejectPilot(shot.x, shot.y, shot.z, ship.name, true);
           playEject();
           clearFlight();
         }
-        if (shot.active && controls.gunHeld && shot.gunWait <= 0) {
+        if (shot.active && !shot.abandoned && controls.gunHeld && shot.gunWait <= 0) {
           shot.gunWait = tune.gunInterval;
           spawnMote(
             rounds,
@@ -1178,7 +1262,7 @@ export function Ship() {
           );
           playGun();
         }
-        if (shot.active && controls.bombHeld && shot.bombWait <= 0) {
+        if (shot.active && !shot.abandoned && controls.bombHeld && shot.bombWait <= 0) {
           shot.bombWait = tune.bombWait;
           spawnMote(
             bombs,
@@ -1204,6 +1288,18 @@ export function Ship() {
             playGun();
           }
         }
+        for (const peer of peers) {
+          if (!peer.away || peer.hp <= 0 || peer.dormant) continue;
+          peer.aaWait = Math.max(0, peer.aaWait - dt);
+          if (peer.aaWait > 0) continue;
+          const deck = waveHeight(peer.x, peer.z, time);
+          const target = nearestAir(peer.x, deck + 6, peer.z, AA_RANGE, true);
+          if (!target) continue;
+          peer.aaWait = 0.16;
+          const right = new THREE.Vector3(peer.rx, 0, peer.rz);
+          fireAa(peer.x, deck, peer.z, right, target, peer.name, 0.05);
+          playGun();
+        }
         if (edges.bomb && ship.mineWait <= 0) {
           layMine(px - forward.x * 22, pz - forward.z * 22);
           ship.mineWait = MINE_RELOAD;
@@ -1224,7 +1320,7 @@ export function Ship() {
     const flyingHold = shot.active && !run.falling && !wreck.sinking;
     if (wreck.sinking && !run.falling) {
       wreck.age += dt;
-      clearFlight();
+      if (shot.active) shot.abandoned = true;
       ship.throttle = 0;
       ship.rudder = 0;
     }
@@ -1539,8 +1635,8 @@ function stepRafts(dt: number) {
   }
 }
 
-function heal(fraction: number) {
-  if (sea.on) grantPack(fraction);
+function heal(fraction: number, owner = "", chuteId = 0) {
+  if (sea.on) grantPack(fraction, owner, chuteId);
   else ship.hp = Math.min(ship.maxHp, ship.hp + ship.maxHp * fraction);
 }
 
@@ -1626,7 +1722,7 @@ function stepChutes(dt: number) {
     chute.age += dt;
     const prevY = chute.y;
     const dropping = chute.falling;
-    if (chute.falling) {
+    if (chute.falling && !chute.serverId) {
       chute.x += chute.vx * dt;
       chute.z += chute.vz * dt;
       chute.vx *= Math.max(0, 1 - dt * 0.15);
@@ -1698,8 +1794,11 @@ function stepChutes(dt: number) {
     const jetGrab =
       shot.active && Math.hypot(shot.x - chute.x, shot.y - canopyY, shot.z - chute.z) < 16;
     if (jetGrab) caught = "you";
-    if (caught) {
-      if (caught === "you") heal(0.066);
+    if (caught === "you") {
+      heal(0.066, chute.owner, chute.serverId || 0);
+      if (!sea.on && chute.owner) {
+        notePlaneDown(ship.name, chute.owner, `${ship.name} picked up ${chute.owner}'s parachute`);
+      }
       chute.live = false;
     }
   }

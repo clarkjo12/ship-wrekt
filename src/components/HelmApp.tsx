@@ -10,7 +10,8 @@ if (typeof window !== "undefined") {
   void import("@/components/helm/HelmScene");
   void import("@/components/Overlay");
   void import("@/game/sea").then((mod) => {
-    mod.connectSea("Spectator", true);
+    const watch = !mod.hasSeat();
+    mod.connectSea(watch ? "Spectator" : "Carrier", watch);
   });
   void import("@dimforge/rapier3d-compat").then((mod) => mod.init());
 }

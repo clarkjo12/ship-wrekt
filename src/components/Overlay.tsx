@@ -15,9 +15,20 @@ import logo from "@/assets/ship-wrekt-logo.png";
 
 function sayYou(line: string) {
   const name = ship.name.trim();
-  if (!name) return line;
+  const self = (who: string) => Boolean(name) && who === name;
+  let next = line.replace(/(.+?) hit \1 with (a \w+)/g, (_match, who: string, weapon: string) =>
+    self(who) ? `You hit yourself with ${weapon}` : `${who} hit their own ship with ${weapon}`,
+  );
+  next = next.replace(/(.+?) crashed into \1\b/g, (_match, who: string) =>
+    self(who) ? "You crashed into yourself" : `${who} crashed into their own ship`,
+  );
+  next = next.replace(/(.+?) picked up \1's parachute/g, (_match, who: string) =>
+    self(who) ? "You picked up your parachute" : `${who} picked up their parachute`,
+  );
+  if (!name) return next;
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return line.replace(new RegExp(`${escaped}'s`, "g"), "Your").replace(new RegExp(escaped, "g"), "You");
+  next = next.replace(new RegExp(`${escaped}'s`, "g"), "Your").replace(new RegExp(escaped, "g"), "You");
+  return next.replace("picked up Your parachute", "picked up your parachute");
 }
 
 function youName(name: string) {
@@ -79,6 +90,7 @@ type Snap = {
   aa: boolean;
   seat: "play" | "queue";
   ahead: number;
+  queue: number;
   watch: number;
   watching: string;
   seats: string[];
@@ -157,6 +169,7 @@ function readSnap(): Snap {
     ),
     seat: lobby.seat,
     ahead: lobby.ahead,
+    queue: sea.queue,
     watch: lobby.watch,
     watching: lobby.players[lobby.watch]?.name ?? "",
     seats: lobby.players.map((player) => player.name),
@@ -475,6 +488,27 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   onReadyRef.current = onReady;
 
   useEffect(() => bindInput(), []);
+
+  useEffect(() => {
+    const onResume = (event: Event) => {
+      const detail = (event as CustomEvent<{ name?: string }>).detail;
+      if (!detail?.name) return;
+      ship.name = detail.name;
+      ship.pendingDrop = false;
+      ship.started = true;
+      setStarted(true);
+      setDropping(false);
+      window.setTimeout(focusHelm, 0);
+      try {
+        startEngine();
+      } catch {
+        /* sound is optional */
+      }
+    };
+    window.addEventListener("keel-resume", onResume);
+    if (ship.started) setStarted(true);
+    return () => window.removeEventListener("keel-resume", onResume);
+  }, []);
 
   useEffect(() => {
     const rolled = adoptPlayerSign();
@@ -857,6 +891,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                   </li>
                 ))}
             </ul>
+            {snap.queue > 0 ? <p className="board-queue">Queue: {snap.queue}</p> : null}
             <div className="radar" aria-hidden="true">
               <span className="blip blip-you" />
               {snap.others.map((peer) => (

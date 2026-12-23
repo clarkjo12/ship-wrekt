@@ -71,16 +71,17 @@ function Buoy({ position }: { position: readonly [number, number, number] }) {
 }
 
 function Pier() {
+  const columns = [-16.5, -5.5, 5.5, 16.5];
   return (
     <RigidBody type="fixed" colliders={false} position={[34, 0, -42]}>
-      <CuboidCollider args={[2.2, 0.8, 16]} position={[0, 0.45, 0]} friction={0.6} />
-      <mesh position={[0, 0.85, 0]} castShadow receiveShadow>
-        <boxGeometry args={[4.2, 0.45, 32]} />
+      <CuboidCollider args={[2.7, 1.7, 22]} position={[0, 1.7, 0]} friction={0.85} />
+      <mesh position={[0, 2.55, 0]} castShadow receiveShadow>
+        <boxGeometry args={[5.4, 0.85, 44]} />
         <meshStandardMaterial color="#6d767e" roughness={0.92} metalness={0.04} />
       </mesh>
-      {[-12, -4, 4, 12].map((z) => (
-        <mesh key={z} position={[0, 0.15, z]}>
-          <cylinderGeometry args={[0.28, 0.32, 1.6, 8]} />
+      {columns.map((z) => (
+        <mesh key={z} position={[0, 1.35, z]} castShadow>
+          <cylinderGeometry args={[0.46, 0.5, 3.3, 8]} />
           <meshStandardMaterial color="#4e575e" roughness={0.85} />
         </mesh>
       ))}
