@@ -523,7 +523,7 @@ export const JET_YAW = 1.25;
 export const JET_YAW_SLEW = 6.5;
 export const JET_PITCH_RATE = 1.25;
 /** A fresh tap stays at the base rate. */
-export const JET_TAP = 1;
+export const JET_TAP = 0.5;
 /** Held stick climbs to the old instant rate. */
 export const JET_HOLD = 1;
 /** Seconds of hold to reach the tightest turn. */
@@ -569,11 +569,11 @@ const TUNE_DEFAULTS = {
   crashRounds: 5,
   gunInterval: JET_GUN_INTERVAL,
   gunDamage: JET_GUN_DAMAGE,
-  gunLife: 2.35,
+  gunLife: 3.75,
   gunSpeed: 150,
   bullet: 0.3,
   bombDamage: 184,
-  bombWait: 2.5,
+  bombWait: 5,
   bombRadius: 22,
 };
 
@@ -599,14 +599,14 @@ function loadTune() {
   }
 }
 
-export const tune = { ...TUNE_DEFAULTS, ...loadTune(), speed: JET_SPEED, boost: JET_BOOST, bombWait: 2.5, roll: 0.94 };
+export const tune = { ...TUNE_DEFAULTS, ...loadTune(), speed: JET_SPEED, boost: JET_BOOST, bombWait: 5, roll: 0.94 };
 
 const FEEL_KEY = "keelwake-feel";
-if (typeof localStorage !== "undefined" && localStorage.getItem(FEEL_KEY) !== "aim") {
-  const instant = tune.tap;
-  tune.tap = 1;
-  tune.hold = Math.max(0.75, instant - 1);
-  localStorage.setItem(FEEL_KEY, "aim");
+if (typeof localStorage !== "undefined" && localStorage.getItem(FEEL_KEY) !== "tap5") {
+  tune.tap = 0.5;
+  tune.gunLife = 3.75;
+  tune.bombWait = 5;
+  localStorage.setItem(FEEL_KEY, "tap5");
   localStorage.setItem(TUNE_KEY, JSON.stringify(tune));
 }
 Object.assign(tuneDefaults, tune);
@@ -696,12 +696,17 @@ export const rounds = pool(96);
 export const bombs = pool(6);
 export const splashes = pool(12);
 
-export type Bloom = { x: number; z: number; age: number };
+export type Bloom = { x: number; z: number; age: number; scale: number };
 export const blooms: Bloom[] = [];
+/** Same cloud as the big bomb, small enough for a torpedo or a mine. */
+export const SMALL_BLOOM = 0.38;
 
-export function spawnMushroom(x: number, z: number) {
-  blooms.push({ x, z, age: 0 });
-  if (blooms.length > 3) blooms.shift();
+export function spawnMushroom(x: number, z: number, scale = 1) {
+  blooms.push({ x, z, age: 0, scale });
+  if (blooms.length > 8) {
+    const small = blooms.findIndex((bloom) => bloom.scale < 1);
+    blooms.splice(small >= 0 ? small : 0, 1);
+  }
 }
 
 export const botTune = {

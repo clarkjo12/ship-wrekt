@@ -2,7 +2,7 @@ import { readControls } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, splashes, tune, wreck, dropRaft, botTune, botLevel, takeAtom, takeJetCrash, takeChuteDrop, syncChutes, clearOwnedMines, clearOwnedChutes } from "@/game/sim";
+import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, SMALL_BLOOM, splashes, tune, wreck, dropRaft, botTune, botLevel, takeAtom, takeJetCrash, takeChuteDrop, syncChutes, clearOwnedMines, clearOwnedChutes } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -370,6 +370,7 @@ function rememberShare(items: SeaEvent[] | undefined) {
     if (item.kind === "splash" && Number.isFinite(item.x) && Number.isFinite(item.z)) {
       const x = item.x ?? 0;
       const z = item.z ?? 0;
+      if (item.cause === "torpedo") spawnMushroom(x, z, SMALL_BLOOM);
       spawnMote(splashes, x, 1.3, z, 0, 6, 0, 1.05);
       spawnMote(splashes, x, 0.8, z, 2.4, 2, -1.6, 0.7);
       playStrike(0.45);
@@ -382,6 +383,9 @@ function rememberShare(items: SeaEvent[] | undefined) {
       spawnMote(splashes, item.x ?? 0, 1.4, item.z ?? 0, 2, 2, -1, 0.8);
       playBomb();
     } else if (item.kind === "hull") {
+      if ((item.cause === "mine" || item.cause === "torpedo") && Number.isFinite(item.x) && Number.isFinite(item.z)) {
+        spawnMushroom(item.x ?? 0, item.z ?? 0, SMALL_BLOOM);
+      }
       playStrike(item.cause === "mine" ? 0.6 : 0.7);
     }
   }

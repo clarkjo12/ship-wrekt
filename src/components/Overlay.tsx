@@ -252,7 +252,7 @@ const TUNE_ROWS: Array<{
   { key: "yaw", label: "Yaw", min: 0.2, max: 8, step: 0.05 },
   { key: "pitch", label: "Pitch", min: 0.2, max: 8, step: 0.05 },
   { key: "slew", label: "Slew", min: 1, max: 24, step: 0.1 },
-  { key: "tap", label: "Tap", min: 0.5, max: 8, step: 0.05 },
+  { key: "tap", label: "Tap", min: 0, max: 8, step: 0.05 },
   { key: "hold", label: "Hold extra", min: 0, max: 8, step: 0.05 },
   { key: "holdIn", label: "Hold time", min: 0.05, max: 2, step: 0.01 },
   { key: "roll", label: "Bank", min: 0, max: 2.5, step: 0.01 },

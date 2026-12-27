@@ -47,6 +47,8 @@ import {
   ship,
   shot,
   spawnMote,
+  spawnMushroom,
+  SMALL_BLOOM,
   splashes,
   steerRate,
   stepKills,
@@ -317,6 +319,46 @@ function nearestAir(x: number, y: number, z: number, range: number, includePlaye
 }
 
 const PIER_COLS = [-16.5, -5.5, 5.5, 16.5].map((z) => ({ x: 34, z: -42 + z }));
+const PIER_R = 1.4;
+
+function pushHullOffPier(x: number, z: number, fx: number, fz: number) {
+  const rx = -fz;
+  const rz = fx;
+  const spots: Array<[number, number]> = [
+    [0, 0],
+    [4.6, 0],
+    [-4.6, 0],
+    [0, 13.5],
+    [0, -13.5],
+    [4.2, 12],
+    [-4.2, 12],
+    [4.2, -12],
+    [-4.2, -12],
+  ];
+  let px = x;
+  let pz = z;
+  for (let pass = 0; pass < 4; pass++) {
+    let push: { x: number; z: number; pen: number } | null = null;
+    for (const [beam, fore] of spots) {
+      const sx = px + rx * beam + fx * fore;
+      const sz = pz + rz * beam + fz * fore;
+      const dx = sx - 34;
+      const dz = sz + 42;
+      if (Math.abs(dx) >= 2.7 || Math.abs(dz) >= 22) continue;
+      const penX = 2.7 - Math.abs(dx);
+      const penZ = 22 - Math.abs(dz);
+      const next =
+        penX < penZ
+          ? { x: Math.sign(dx || 1) * (penX + 0.4), z: 0, pen: penX }
+          : { x: 0, z: Math.sign(dz || 1) * (penZ + 0.4), pen: penZ };
+      if (!push || next.pen < push.pen) push = next;
+    }
+    if (!push) break;
+    px += push.x;
+    pz += push.z;
+  }
+  return { x: px, z: pz };
+}
 
 function hitsPierColumn(x0: number, z0: number, x1: number, z1: number) {
   const dx = x1 - x0;
@@ -325,7 +367,7 @@ function hitsPierColumn(x0: number, z0: number, x1: number, z1: number) {
   for (const col of PIER_COLS) {
     let t = 0;
     if (len2 > 1e-8) t = Math.max(0, Math.min(1, ((col.x - x0) * dx + (col.z - z0) * dz) / len2));
-    if (Math.hypot(x0 + dx * t - col.x, z0 + dz * t - col.z) <= 1.15) return true;
+    if (Math.hypot(x0 + dx * t - col.x, z0 + dz * t - col.z) <= PIER_R) return true;
   }
   return false;
 }
@@ -521,6 +563,11 @@ function insideShip(
   return false;
 }
 
+function popBlast(x: number, z: number) {
+  if (sea.on) return;
+  spawnMushroom(x, z, SMALL_BLOOM);
+}
+
 function stepTorpedoes(dt: number, time: number) {
   for (const fish of torpedoes) {
     if (!fish.live) continue;
@@ -540,6 +587,7 @@ function stepTorpedoes(dt: number, time: number) {
       other.live = false;
       fish.live = false;
       spawnMote(splashes, (fish.x + other.x) * 0.5, fish.y, (fish.z + other.z) * 0.5, 0, 3, 0, 1);
+      popBlast((fish.x + other.x) * 0.5, (fish.z + other.z) * 0.5);
       break;
     }
     if (!fish.live) continue;
@@ -550,6 +598,7 @@ function stepTorpedoes(dt: number, time: number) {
       if (met) {
         fish.live = false;
         spawnMote(splashes, fish.x, fish.y, fish.z, 0, 3, 0, 1);
+        popBlast(fish.x, fish.z);
         continue;
       }
     }
@@ -585,6 +634,7 @@ function stepTorpedoes(dt: number, time: number) {
       } else noteLocal("hull", { ship: sea.id || ship.name, by: owner, cause: "torpedo" });
       playStrike();
       spawnMote(splashes, fish.x, fish.y, fish.z, 0, 2.2, 0, 1);
+      popBlast(fish.x, fish.z);
       fish.live = false;
       continue;
     }
@@ -600,6 +650,7 @@ function stepTorpedoes(dt: number, time: number) {
       } else noteLocal("hull", { ship: peer.humanId || peer.name, by: owner, cause: "torpedo" });
       playStrike(0.7);
       spawnMote(splashes, fish.x, fish.y, fish.z, 0, 2.2, 0, 1);
+      popBlast(fish.x, fish.z);
       fish.live = false;
       break;
     }
@@ -632,6 +683,7 @@ function burstMine(mine: (typeof mines)[number], time: number) {
   mine.live = false;
   const y = waveHeight(mine.x, mine.z, time);
   spawnMote(splashes, mine.x, y, mine.z, 0, 0, 0, 1.15);
+  popBlast(mine.x, mine.z);
   const layer = mine.owner || ship.name;
   const victim = mineOnHull(mine, ship.x, ship.z, ship.fx, ship.fz, ship.rx, ship.rz);
   if (!victim) {
@@ -947,15 +999,26 @@ export function Ship() {
     const time = state.clock.elapsedTime;
 
     const tr = rb.translation();
-    const px = tr.x;
+    let px = tr.x;
     const py = tr.y;
-    const pz = tr.z;
+    let pz = tr.z;
     const rot = rb.rotation();
     quat.set(rot.x, rot.y, rot.z, rot.w);
     forward.set(0, 0, -1).applyQuaternion(quat);
     right.set(1, 0, 0).applyQuaternion(quat);
     up.set(0, 1, 0).applyQuaternion(quat);
     origin.set(px, py, pz);
+    if (!posing && ship.started && !run.falling && !wreck.sinking) {
+      const shoved = pushHullOffPier(px, pz, forward.x, forward.z);
+      if (shoved.x !== px || shoved.z !== pz) {
+        px = shoved.x;
+        pz = shoved.z;
+        rb.setTranslation({ x: px, y: py, z: pz }, true);
+        const lin = rb.linvel();
+        rb.setLinvel({ x: lin.x * 0.15, y: lin.y, z: lin.z * 0.15 }, true);
+        origin.set(px, py, pz);
+      }
+    }
 
     const lv = rb.linvel();
     const vx = lv.x;

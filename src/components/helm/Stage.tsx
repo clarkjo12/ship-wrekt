@@ -81,7 +81,7 @@ function Pier() {
       </mesh>
       {columns.map((z) => (
         <mesh key={z} position={[0, 1.35, z]} castShadow>
-          <cylinderGeometry args={[0.46, 0.5, 3.3, 8]} />
+          <cylinderGeometry args={[0.7, 0.78, 3.4, 10]} />
           <meshStandardMaterial color="#4e575e" roughness={0.85} />
         </mesh>
       ))}
@@ -945,7 +945,8 @@ function MushroomClouds() {
       if (!bloom) continue;
       node.position.set(bloom.x, 0, bloom.z);
       const dist = Math.max(1, camera.position.distanceTo(node.position));
-      node.scale.setScalar(Math.min(7, Math.max(1, dist / 260)));
+      const size = bloom.scale || 1;
+      node.scale.setScalar(Math.min(7, Math.max(1, dist / 260)) * size);
       const t = bloom.age;
       const flash = node.children[0] as THREE.Mesh;
       const stem = node.children[1] as THREE.Mesh;
@@ -973,7 +974,7 @@ function MushroomClouds() {
   });
   return (
     <>
-      {[0, 1, 2].map((index) => (
+      {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
         <group
           key={`bloom-${index}`}
           ref={(node) => {

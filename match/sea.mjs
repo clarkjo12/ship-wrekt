@@ -26,7 +26,8 @@ const TORPEDO_DAMAGE = 180;
 const GUN_DAMAGE = 3.2;
 const GUN_INTERVAL = 0.08;
 const BOMB_DAMAGE = 184;
-const BOMB_WAIT = 2.5;
+const BOMB_WAIT = 5;
+const GUN_LIFE = 3.75;
 const BOMB_RADIUS = 22;
 const JET_MAX = 150;
 const BOXES = [
@@ -42,7 +43,8 @@ const BOXES = [
   [4.67, 4.73, 2.6, 3.71, 4.97, 5.84],
 ];
 const PIER_COLS = [-16.5, -5.5, 5.5, 16.5].map((z) => ({ x: 34, z: -42 + z }));
-const PIER_R = 1.15;
+const PIER_R = 1.4;
+const PIER = { x: 34, z: -42, hx: 2.7, hz: 22 };
 const SPAWN_RIM = WORLD_R - 320;
 const CALM = 14;
 const STANDOFF = 520;
@@ -78,6 +80,45 @@ let feedSerial = 1;
 
 function yawVec(yaw) {
   return { fx: -Math.sin(yaw), fz: -Math.cos(yaw) };
+}
+
+/** The grey pier is solid. A hull sample inside it is pushed out the nearest face. */
+function keepOffPier(ship) {
+  const spots = [
+    [0, 0],
+    [4.6, 0],
+    [-4.6, 0],
+    [0, 13.5],
+    [0, -13.5],
+    [4.2, 12],
+    [-4.2, 12],
+    [4.2, -12],
+    [-4.2, -12],
+  ];
+  for (let pass = 0; pass < 4; pass++) {
+    const { fx, fz } = yawVec(ship.yaw);
+    const rx = -fz;
+    const rz = fx;
+    let push = null;
+    for (const [beam, fore] of spots) {
+      const x = ship.x + rx * beam + fx * fore;
+      const z = ship.z + rz * beam + fz * fore;
+      const dx = x - PIER.x;
+      const dz = z - PIER.z;
+      if (Math.abs(dx) >= PIER.hx || Math.abs(dz) >= PIER.hz) continue;
+      const penX = PIER.hx - Math.abs(dx);
+      const penZ = PIER.hz - Math.abs(dz);
+      const next =
+        penX < penZ
+          ? { x: Math.sign(dx || 1) * (penX + 0.4), z: 0, pen: penX }
+          : { x: 0, z: Math.sign(dz || 1) * (penZ + 0.4), pen: penZ };
+      if (!push || next.pen < push.pen) push = next;
+    }
+    if (!push) return;
+    ship.x += push.x;
+    ship.z += push.z;
+    ship.speed = 0;
+  }
 }
 
 function wrap(angle) {
@@ -706,6 +747,7 @@ function stepShips(dt) {
     const { fx, fz } = yawVec(ship.yaw);
     ship.x += fx * ship.speed * dt;
     ship.z += fz * ship.speed * dt;
+    keepOffPier(ship);
     ship.mineWait = Math.max(0, ship.mineWait - dt);
     if (!ship.bot) ship.torpedoWait = Math.max(0, ship.torpedoWait - dt);
     if (Math.hypot(ship.x, ship.z) > WORLD_R - 6) {
@@ -944,7 +986,7 @@ function stepPlanes(dt) {
         vx: jet.nx * (pace + 150),
         vy: jet.ny * (pace + 150),
         vz: jet.nz * (pace + 150),
-        life: 2.35,
+        life: GUN_LIFE,
         owner: ship.id,
       };
       rounds.push(round);
@@ -991,6 +1033,15 @@ function stepWeapons(dt) {
     fish.age += dt;
     fish.x += fish.fx * TORPEDO_SPEED * dt;
     fish.z += fish.fz * TORPEDO_SPEED * dt;
+  }
+  for (let i = torpedoes.length - 1; i >= 0; i--) {
+    const fish = torpedoes[i];
+    const mineIndex = mines.findIndex((mine) => Math.hypot(mine.x - fish.x, mine.z - fish.z) <= 3.4);
+    if (mineIndex < 0) continue;
+    const mine = mines[mineIndex];
+    ledger.note(tick, "splash", { x: (fish.x + mine.x) * 0.5, z: (fish.z + mine.z) * 0.5, cause: "torpedo" });
+    mines.splice(mineIndex, 1);
+    torpedoes.splice(i, 1);
   }
   const blown = new Set();
   for (let i = 0; i < torpedoes.length; i++) {

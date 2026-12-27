@@ -1309,7 +1309,7 @@ button.jet-timer {
 .kill-feed {
   position: absolute;
   left: 16px;
-  bottom: 56px;
+  bottom: calc(164px + env(safe-area-inset-bottom));
   display: grid;
   gap: 8px;
   width: min(260px, calc(100% - 32px));
