@@ -1,6 +1,6 @@
 import { lobby } from "@/game/lobby";
-import { playEject, playFire, playMine, playTorpedo } from "@/game/audio";
-import { WORLD_R, bombs, botTune, botLevel, claimSign, ejectPilot, flightScale, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, reportJetCrash, rounds, run, separatedPoint, ship, shot, spawnMote, spawnYaw, splashes, steerRate, TORPEDO_RELOAD, tune, turnPace, wreck } from "@/game/sim";
+import { playEject, playFallSplash, playFire, playMine, playTorpedo } from "@/game/audio";
+import { WORLD_R, bombs, botTune, botLevel, claimSign, ejectPilot, flightScale, JET_HP, LAUNCH_COOLDOWN, launchTorpedo, layMine, notePlaneDown, reportJetCrash, rounds, run, separatedPoint, ship, shot, spawnMote, spawnMushroom, spawnKablam, CRASH_BLOOM, spawnYaw, splashes, steerRate, tune, turnPace, wreck } from "@/game/sim";
 import { jetTouchesCarrier } from "@/game/carrier-hit";
 import { waveHeight } from "@/game/waves";
 
@@ -45,6 +45,10 @@ export type RemoteCarrier = {
   /** Seat is held, but the browser is gone. AA fires on its own. */
   away: boolean;
   aaWait: number;
+  falling: boolean;
+  y: number;
+  pitch: number;
+  roll: number;
 };
 
 export type Sortie = {
@@ -67,11 +71,16 @@ export type Sortie = {
   gunWait: number;
   bombWait: number;
   burst: number;
+  px?: number;
+  py?: number;
+  pz?: number;
+  ditched?: boolean;
 };
 
 /** Stand-ins for other browsers on this sea. Same pose a remote packet would carry. */
 const marrow = claimSign("p-marrow");
 const saltline = claimSign("p-saltline");
+const lee = claimSign("p-lee");
 export const peers: RemoteCarrier[] = [
   {
     id: "p-marrow",
@@ -108,6 +117,10 @@ export const peers: RemoteCarrier[] = [
     doomed: false,
     away: false,
     aaWait: 0,
+    falling: false,
+    y: 0,
+    pitch: 0,
+    roll: 0,
   },
   {
     id: "p-saltline",
@@ -144,6 +157,10 @@ export const peers: RemoteCarrier[] = [
     doomed: false,
     away: false,
     aaWait: 0,
+    falling: false,
+    y: 0,
+    pitch: 0,
+    roll: 0,
   },
   {
     id: "p-keel",
@@ -180,6 +197,50 @@ export const peers: RemoteCarrier[] = [
     doomed: false,
     away: false,
     aaWait: 0,
+    falling: false,
+    y: 0,
+    pitch: 0,
+    roll: 0,
+  },
+  {
+    id: "p-lee",
+    name: lee.name,
+    hull: lee.hull,
+    stripe: "#e2b23a",
+    x: -480,
+    z: -220,
+    yaw: -0.8,
+    speed: 0,
+    rudder: 0,
+    heading: 0,
+    wander: -0.8,
+    nextTurn: 14,
+    fx: -Math.sin(-0.8),
+    fz: -Math.cos(-0.8),
+    rx: Math.cos(-0.8),
+    rz: -Math.sin(-0.8),
+    vx: 0,
+    vz: 0,
+    hp: 540,
+    maxHp: 540,
+    kills: 0,
+    score: 0,
+    born: 0,
+    sunkAge: 0,
+    launchIn: 11,
+    torpedoWait: 8,
+    mineWait: 5,
+    humanId: "",
+    fromServer: false,
+    bot: true,
+    dormant: true,
+    doomed: false,
+    away: false,
+    aaWait: 0,
+    falling: false,
+    y: 0,
+    pitch: 0,
+    roll: 0,
   },
 ];
 
@@ -214,6 +275,18 @@ export const sorties: Sortie[] = peers.map((peer) => ({
   burst: 0,
 }));
 
+function buryJet(sortie: Sortie, time: number) {
+  if (!sortie.live) return;
+  const rim = Math.hypot(sortie.x, sortie.z) > WORLD_R - 12 && sortie.y < 40;
+  if (sortie.y < 8 || rim) {
+    if (rim) spawnKablam(sortie.x, sortie.y, sortie.z);
+    const water = waveHeight(sortie.x, sortie.z, time);
+    spawnMote(splashes, sortie.x, water + 0.05, sortie.z, 0, 0, 0, 2.4);
+    playFallSplash();
+  }
+  sortie.live = false;
+}
+
 function wrap(angle: number) {
   let value = angle;
   while (value > Math.PI) value -= Math.PI * 2;
@@ -245,6 +318,7 @@ function launchJet(peer: RemoteCarrier, sortie: Sortie, time: number) {
   sortie.gunWait = 0;
   sortie.bombWait = 0;
   sortie.burst = 0;
+  sortie.ditched = false;
   sortie.x = peer.x + peer.fx * 16;
   sortie.y = water + 3.2;
   sortie.z = peer.z + peer.fz * 16;
@@ -314,12 +388,16 @@ function stepSorties(dt: number, time: number) {
       sortie.ny = Math.sin(sortie.pitch);
       sortie.nz = -Math.cos(sortie.yaw) * dive;
       const pace = tune.speed * 0.72;
+      sortie.px = sortie.x;
+      sortie.py = sortie.y;
+      sortie.pz = sortie.z;
       sortie.x += sortie.nx * pace * dt;
       sortie.y += sortie.ny * pace * dt;
       sortie.z += sortie.nz * pace * dt;
       const water = waveHeight(sortie.x, sortie.z, time);
       const struck = sortie.y < 22 ? sortieStrike(sortie, dt, time, peer.id) : "";
       if (struck && peer.humanId) reportJetCrash(peer.humanId, struck);
+      if (struck) spawnMushroom(sortie.x, sortie.z, CRASH_BLOOM);
       if (struck || sortie.y < water + 0.8) {
         spawnMote(splashes, sortie.x, Math.max(water, 0.4), sortie.z, 0, 3, 0, 1);
         sortie.live = false;
@@ -344,13 +422,7 @@ function stepSorties(dt: number, time: number) {
     }
     if (!sortie.live) continue;
     sortie.age += dt;
-    if (sortie.age > tune.flight) {
-      ejectPilot(sortie.x, sortie.y, sortie.z, peer.name);
-      playEject();
-      sortie.live = false;
-      peer.launchIn = LAUNCH_COOLDOWN * 1.8;
-      continue;
-    }
+    const gliding = sortie.age > tune.flight;
     let tx = ship.x;
     let ty = Math.max(18, ship.y + 14);
     let tz = ship.z;
@@ -371,6 +443,17 @@ function stepSorties(dt: number, time: number) {
     const dz = tz - sortie.z;
     const horiz = Math.hypot(dx, dz) || 1;
     const j = botLevel(botTune.jets);
+    if (gliding) {
+      if (!sortie.ditched) {
+        sortie.ditched = true;
+        ejectPilot(sortie.x, sortie.y, sortie.z, peer.name);
+        playEject();
+      }
+      sortie.pitchRate = 0;
+      sortie.yawRate = 0;
+      sortie.pitch = Math.max(-1.05, sortie.pitch - dt * 1.6);
+      sortie.roll *= Math.max(0, 1 - dt * 2.2);
+    } else {
     const wantYaw = Math.atan2(-dx, -dz);
     const turn = wrap(wantYaw - sortie.yaw);
     const wantPitch = Math.atan2(dy, horiz);
@@ -389,15 +472,20 @@ function stepSorties(dt: number, time: number) {
     sortie.yawRate = steerRate(sortie.yawRate, yawTarget, dt);
     sortie.yaw = wrap(sortie.yaw + sortie.yawRate * dt);
     sortie.roll += (yawStick * tune.roll - sortie.roll) * Math.min(1, dt * 4.4);
+    }
     const cp = Math.cos(sortie.pitch);
     sortie.nx = -Math.sin(sortie.yaw) * cp;
     sortie.ny = Math.sin(sortie.pitch);
     sortie.nz = -Math.cos(sortie.yaw) * cp;
     const pace = turnPace(sortie.yawRate, sortie.pitchRate) * (0.82 + 0.18 * j);
+    sortie.px = sortie.x;
+    sortie.py = sortie.y;
+    sortie.pz = sortie.z;
     sortie.x += sortie.nx * pace * dt;
     sortie.y += sortie.ny * pace * dt;
     sortie.z += sortie.nz * pace * dt;
     if (Math.hypot(sortie.x, sortie.z) > WORLD_R - 6 && sortie.y < 40) {
+      spawnKablam(sortie.x, sortie.y, sortie.z);
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 0, 4, 0, 1.2);
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 3, 2, -2, 0.9);
       notePlaneDown(peer.name, peer.name, `${peer.name}'s jet flew into the falls`);
@@ -408,21 +496,20 @@ function stepSorties(dt: number, time: number) {
     const struck = sortieStrike(sortie, dt, time, peer.id);
     if (struck && sortie.y < 22) {
       spawnMote(splashes, sortie.x, sortie.y, sortie.z, 0, 3, 0, 1);
+      spawnMushroom(sortie.x, sortie.z, CRASH_BLOOM);
       reportJetCrash(peer.humanId, struck);
       sortie.live = false;
       peer.launchIn = LAUNCH_COOLDOWN * 1.8;
       continue;
     }
     const water = waveHeight(sortie.x, sortie.z, time);
-    if (sortie.y < water + 1.15) {
-      if (Math.sin(sortie.pitch) < -0.2) {
-        spawnMote(splashes, sortie.x, water, sortie.z, 0, 0, 0, 1);
-        sortie.live = false;
-        peer.launchIn = LAUNCH_COOLDOWN * 1.8;
-        continue;
-      }
-      sortie.y = water + 1.15;
-      if (Math.sin(sortie.pitch) < 0.04) sortie.pitch = 0.04;
+    const water0 = waveHeight(sortie.px ?? sortie.x, sortie.pz ?? sortie.z, time);
+    if (sortie.age > 0.45 && (sortie.y < water + 0.2 || ((sortie.py ?? sortie.y) >= water0 - 0.2 && sortie.y < water + 0.35))) {
+      spawnMote(splashes, sortie.x, water + 0.05, sortie.z, 0, 0, 0, 2.4);
+      playFallSplash();
+      sortie.live = false;
+      peer.launchIn = LAUNCH_COOLDOWN * 1.8;
+      continue;
     }
     if (sortie.y > tune.ceiling) sortie.y = tune.ceiling;
     const nose = Math.cos(sortie.pitch);
@@ -434,7 +521,7 @@ function stepSorties(dt: number, time: number) {
     const align = (dx * sortie.nx + dy * sortie.ny + dz * sortie.nz) / span;
     const need = Math.min(0.995, Math.max(0.9, 0.97 + (1 - j) * 0.06));
     const onGun = horiz < 48 + 24 * j && align > need;
-    if (onGun && sortie.gunWait <= 0) {
+    if (onGun && !gliding && sortie.gunWait <= 0) {
       sortie.gunWait = (tune.gunInterval * 1.8) / Math.max(0.45, j);
       spawnMote(
         rounds,
@@ -451,7 +538,7 @@ function stepSorties(dt: number, time: number) {
       );
     }
     sortie.bombWait -= dt;
-    if (sortie.bombWait <= 0 && horiz < 10 + 8 * j && sortie.y > ty + 8) {
+    if (!gliding && sortie.bombWait <= 0 && horiz < 10 + 8 * j && sortie.y > ty + 8) {
       sortie.bombWait = tune.bombWait * 1.6;
       spawnMote(
         bombs,
@@ -512,6 +599,10 @@ type HumanPose = {
   yaw: number;
   hp: number;
   speed: number;
+  y?: number;
+  pitch?: number;
+  roll?: number;
+  falling?: boolean;
   jet: JetPose | null;
 };
 
@@ -567,11 +658,34 @@ export function stepPeers(dt: number, time: number) {
     if (!peer) continue;
     if (peer.dormant && !peer.humanId) continue;
     if (peer.hp <= 0) {
-      if (peer.sunkAge <= 0) playFire();
-      peer.sunkAge += dt;
+      const pose = peer.humanId ? poses.get(peer.humanId) : null;
+      const over = Boolean(pose?.falling);
+      if (over && !peer.falling) {
+        playFallSplash();
+        const dist = Math.hypot(pose?.x ?? peer.x, pose?.z ?? peer.z) || 1;
+        const nx = (pose?.x ?? peer.x) / dist;
+        const nz = (pose?.z ?? peer.z) / dist;
+        for (let i = 0; i < 5; i++) {
+          const spread = (i - 2) * 3.4;
+          spawnMote(
+            splashes,
+            nx * (WORLD_R - 1) + nz * spread,
+            1.2,
+            nz * (WORLD_R - 1) - nx * spread,
+            nx * 8,
+            3 + i,
+            nz * 8,
+            1.1,
+          );
+        }
+      }
+      peer.falling = over;
+      if (!over) {
+        if (peer.sunkAge <= 0) playFire();
+        peer.sunkAge += dt;
+      }
       peer.speed = 0;
       const sortie = sorties[index];
-      const pose = peer.humanId ? poses.get(peer.humanId) : null;
       if (pose?.jet && sortie) {
         sortie.live = true;
         sortie.x = pose.jet.x;
@@ -584,10 +698,9 @@ export function stepPeers(dt: number, time: number) {
         sortie.pitch = pose.jet.pitch;
         sortie.roll = pose.jet.roll;
       } else if (sortie && peer.humanId && !peer.bot) {
-        sortie.live = false;
+        buryJet(sortie, time);
       }
       if (peer.humanId) {
-        const pose = poses.get(peer.humanId);
         if (pose && pose.hp > 0 && peer.sunkAge > 2.6) {
           peer.hp = pose.hp;
           peer.sunkAge = 0;
@@ -599,6 +712,10 @@ export function stepPeers(dt: number, time: number) {
           peer.x = pose.x;
           peer.z = pose.z;
           peer.yaw = pose.yaw;
+          peer.y = pose.y ?? peer.y;
+          peer.pitch = pose.pitch ?? 0;
+          peer.roll = pose.roll ?? 0;
+          peer.falling = Boolean(pose.falling);
         }
         aimPeer(peer);
         continue;
@@ -649,7 +766,7 @@ export function stepPeers(dt: number, time: number) {
           peer.mineWait = Math.max(0, peer.mineWait - dt);
           if (peer.torpedoWait <= 0 && gap > 180 && gap < 480 && ahead > 0.97) {
             launchTorpedo(peer.x, peer.z, peer.fx, peer.fz, peer.name);
-            peer.torpedoWait = TORPEDO_RELOAD;
+            peer.torpedoWait = tune.torpedoWait;
             playTorpedo();
           }
           if (peer.mineWait <= 0 && gap < 90 && ahead < -0.55) {
@@ -671,7 +788,7 @@ export function stepPeers(dt: number, time: number) {
           sortie.pitch = pose.jet.pitch;
           sortie.roll = pose.jet.roll;
         } else if (sortie && peer.humanId && !peer.bot) {
-          sortie.live = false;
+          buryJet(sortie, time);
         }
       }
       continue;
@@ -737,11 +854,11 @@ export function stepPeers(dt: number, time: number) {
     const delta = wrap(target - peer.yaw);
     const steer = Math.max(-1, Math.min(1, delta / 0.38));
     peer.rudder += (steer - peer.rudder) * Math.min(1, dt * 4);
-    const speedFactor = Math.max(0.18, Math.min(1.1, Math.abs(peer.speed) / 7.5));
     const throttle = Math.max(-0.2, Math.min(1, speedWant / 18));
-    const yawRate = peer.rudder * 0.72 * (0.55 + speedFactor * 0.5 + Math.max(throttle, 0) * 0.24);
+    const way = Math.max(0, Math.min(1, Math.abs(peer.speed) / 8));
+    const yawRate = peer.rudder * tune.helm * way;
     peer.yaw = wrap(peer.yaw + yawRate * dt);
-    const cruise = 22 * throttle;
+    const cruise = 19.8 * throttle;
     peer.speed += (cruise - peer.speed) * Math.min(1, dt * 0.9);
     peer.x += -Math.sin(peer.yaw) * peer.speed * dt;
     peer.z += -Math.cos(peer.yaw) * peer.speed * dt;
@@ -758,7 +875,7 @@ export function stepPeers(dt: number, time: number) {
       const ahead = (dx * peer.fx + dz * peer.fz) / gap;
       if (peer.torpedoWait <= 0 && gap > 180 && gap < 280 && ahead > 0.96) {
         launchTorpedo(peer.x, peer.z, peer.fx, peer.fz, peer.name);
-        peer.torpedoWait = TORPEDO_RELOAD * 1.8;
+        peer.torpedoWait = tune.torpedoWait * 1.8;
       }
       if (peer.mineWait <= 0 && gap < 120 && ahead < -0.35) {
         layMine(peer.x - peer.fx * 22, peer.z - peer.fz * 22, peer.name);

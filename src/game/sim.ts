@@ -46,6 +46,8 @@ export const ship = {
   shoveX: 0,
   shoveZ: 0,
   pendingDrop: false,
+  /** Seconds left driving in through the falls. 0 means normal helm. */
+  enter: 0,
 };
 
 const PHONETIC = [
@@ -156,6 +158,12 @@ export const BOOST_REFILL = 8;
 
 /** Playable sea is a disc. Past this, the water stops and the falls begin. */
 export const WORLD_R = 947;
+
+/** 0 at a hull-length outside the lip, 0.5 on the lip, 1 a hull-length inside. */
+export function fallsProgress(x: number, z: number) {
+  const outside = Math.hypot(x, z) - WORLD_R;
+  return (15 - outside) / 30;
+}
 export const LAUNCH_COOLDOWN = 5;
 
 /** Deck anti-air only tracks jets inside this radius. */
@@ -179,6 +187,9 @@ export const run = {
   taken: 0,
   kills: 0,
 };
+
+/** Black cover over the sea. The fall card stays above it. */
+export const seaVeil = { alpha: 0, reveal: false };
 
 export function resetRun() {
   run.aliveTime = 0;
@@ -417,6 +428,46 @@ export function spawnYaw(x: number, z: number) {
   return faceIn(x, z);
 }
 
+/** Just outside the curtain. Bow points in, and toward a big bomb if one is falling, within 45°. */
+export function fallsGate(avoid: Array<{ x: number; z: number }>, mark?: { x: number; z: number } | null) {
+  const radius = WORLD_R + Math.max(12, Math.min(180, tune.enterHold));
+  const ships = avoid.filter((spot) => Number.isFinite(spot.x) && Number.isFinite(spot.z));
+  const cone = Math.PI / 4;
+  let best: { x: number; z: number; gap: number; off: number } | null = null;
+  for (let i = 0; i < 72; i++) {
+    const ang = (i / 72) * Math.PI * 2;
+    const x = Math.cos(ang) * radius;
+    const z = Math.sin(ang) * radius;
+    let gap = 1e9;
+    for (const other of ships) gap = Math.min(gap, Math.hypot(other.x - x, other.z - z));
+    if (ships.length === 0) gap = 1;
+    let off = 0;
+    if (mark) {
+      const inbound = Math.atan2(x, z);
+      const atBomb = Math.atan2(-(mark.x - x), -(mark.z - z));
+      off = Math.abs(Math.atan2(Math.sin(atBomb - inbound), Math.cos(atBomb - inbound)));
+    }
+    const spot = { x, z, gap, off };
+    if (!best) {
+      best = spot;
+      continue;
+    }
+    const spotIn = !mark || spot.off <= cone;
+    const bestIn = !mark || best.off <= cone;
+    if (spotIn && !bestIn) best = spot;
+    else if (spotIn === bestIn && (spotIn ? spot.gap > best.gap : spot.off < best.off)) best = spot;
+  }
+  const spot = best ?? { x: radius, z: 0, gap: 1, off: 0 };
+  const inbound = Math.atan2(spot.x, spot.z);
+  let yaw = inbound;
+  if (mark) {
+    const atBomb = Math.atan2(-(mark.x - spot.x), -(mark.z - spot.z));
+    const off = Math.atan2(Math.sin(atBomb - inbound), Math.cos(atBomb - inbound));
+    yaw = inbound + Math.max(-cone, Math.min(cone, off));
+  }
+  return { x: spot.x, z: spot.z, yaw };
+}
+
 export function dropRaft(x: number, z: number) {
   const slot = rafts.find((raft) => raft.drop && !raft.live) ?? rafts.find((raft) => raft.drop);
   if (!slot) return;
@@ -552,12 +603,12 @@ const TUNE_DEFAULTS = {
   boost: JET_BOOST,
   spool: 1.6,
   yaw: JET_YAW,
-  pitch: JET_PITCH_RATE,
+  pitch: 1.2,
   slew: JET_YAW_SLEW,
   tap: JET_TAP,
   hold: JET_HOLD,
   holdIn: JET_HOLD_IN,
-  roll: 0.94,
+  roll: 1.08,
   jetZoom: 16,
   pitchMin: -1.05,
   pitchMax: 1.05,
@@ -575,6 +626,16 @@ const TUNE_DEFAULTS = {
   bombDamage: 184,
   bombWait: 5,
   bombRadius: 22,
+  chuteFall: 8,
+  torpedoDamage: 180,
+  torpedoWait: 15,
+  torpedoSpeed: 46,
+  enterHold: 48,
+  pastEdge: 28,
+  birdTime: 2.8,
+  birdLift: 180,
+  helm: 0.55,
+  kablam: 1,
 };
 
 export const tuneDefaults = TUNE_DEFAULTS;
@@ -599,7 +660,7 @@ function loadTune() {
   }
 }
 
-export const tune = { ...TUNE_DEFAULTS, ...loadTune(), speed: JET_SPEED, boost: JET_BOOST, bombWait: 5, roll: 0.94 };
+export const tune = { ...TUNE_DEFAULTS, ...loadTune(), speed: JET_SPEED, boost: JET_BOOST, bombWait: 5, roll: 1.08, pitch: 1.2 };
 
 const FEEL_KEY = "keelwake-feel";
 if (typeof localStorage !== "undefined" && localStorage.getItem(FEEL_KEY) !== "tap5") {
@@ -654,7 +715,40 @@ export const shot = {
   maxHp: JET_HP,
   /** Pilot left. The empty jet nose-dives and does not drop a chute. */
   abandoned: false,
+  /** Seconds to keep the camera on a crash before the jet is cleared. */
+  crashLeft: 0,
+  /** Hull is gone. Camera can linger on the splash. */
+  wet: false,
 };
+
+/** Empty jet after the pilot ejects. Other players watch it dive. */
+export const ghost = {
+  live: false,
+  x: 0,
+  y: 0,
+  z: 0,
+  yaw: 0,
+  pitch: 0,
+  roll: 0,
+  nx: 0,
+  ny: 0,
+  nz: -1,
+  speed: 0,
+};
+
+export function launchGhost() {
+  ghost.live = true;
+  ghost.x = shot.x;
+  ghost.y = shot.y;
+  ghost.z = shot.z;
+  ghost.yaw = shot.yaw;
+  ghost.pitch = shot.pitch;
+  ghost.roll = shot.roll;
+  ghost.nx = shot.nx;
+  ghost.ny = shot.ny;
+  ghost.nz = shot.nz;
+  ghost.speed = Math.max(42, Math.hypot(shot.vx, shot.vy, shot.vz));
+}
 
 export type Mote = {
   live: boolean;
@@ -696,13 +790,26 @@ export const rounds = pool(96);
 export const bombs = pool(6);
 export const splashes = pool(12);
 
-export type Bloom = { x: number; z: number; age: number; scale: number };
+export type Bloom = { x: number; y: number; z: number; age: number; scale: number };
 export const blooms: Bloom[] = [];
-/** Same cloud as the big bomb, small enough for a torpedo or a mine. */
+/** Same cloud as the big bomb, small enough for a torpedo, a mine, or a jet bomb. */
 export const SMALL_BLOOM = 0.38;
+/** Half of that cloud, for a jet hitting another ship's hull. */
+export const CRASH_BLOOM = SMALL_BLOOM * 0.5;
+/** A small air burst when guns knock a jet down. */
+export const JET_BLOOM = 0.22;
 
-export function spawnMushroom(x: number, z: number, scale = 1) {
-  blooms.push({ x, z, age: 0, scale });
+export type Kablam = { x: number; y: number; z: number; age: number };
+export const kablams: Kablam[] = [];
+
+/** Comic word balloon. Midair jet deaths only — water hits stay mushrooms. */
+export function spawnKablam(x: number, y: number, z: number) {
+  kablams.push({ x, y, z, age: 0 });
+  if (kablams.length > 6) kablams.shift();
+}
+
+export function spawnMushroom(x: number, z: number, scale = 1, y = 0) {
+  blooms.push({ x, y, z, age: 0, scale });
   if (blooms.length > 8) {
     const small = blooms.findIndex((bloom) => bloom.scale < 1);
     blooms.splice(small >= 0 ? small : 0, 1);
@@ -713,8 +820,8 @@ export const botTune = {
   ships: 5,
   jets: 5,
   fall: 3.4,
-  height: 640,
-  whistle: 1,
+  height: 1400,
+  whistle: 0.05,
   bomb: 1,
 };
 
@@ -859,8 +966,8 @@ export function launchTorpedo(x: number, z: number, fx: number, fz: number, owne
   slot.x = x + fx * 22;
   slot.y = 0.4;
   slot.z = z + fz * 22;
-  slot.vx = fx * TORPEDO_SPEED;
-  slot.vz = fz * TORPEDO_SPEED;
+  slot.vx = fx * tune.torpedoSpeed;
+  slot.vz = fz * tune.torpedoSpeed;
   slot.owner = owner;
 }
 
@@ -872,12 +979,14 @@ export function clearFlight() {
   if (shot.active) ship.launchWait = LAUNCH_COOLDOWN;
   shot.active = false;
   shot.abandoned = false;
+  shot.wet = false;
   shot.left = 0;
   shot.gunWait = 0;
   shot.bombWait = 0;
   shot.brakeLeft = 0;
   shot.returnHold = 0;
   shot.burst = 0;
+  shot.crashLeft = 0;
   shot.yawRate = 0;
   shot.pitchRate = 0;
   shot.boostMix = 0;

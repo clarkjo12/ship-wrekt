@@ -1,8 +1,8 @@
-import { readControls } from "@/game/input";
+import { readControls, shipThrottle } from "@/game/input";
 import { lobby } from "@/game/lobby";
 import { pushPose, peers } from "@/game/peers";
 import { playBomb, playStrike } from "@/game/audio";
-import { notePlaneDown, planeNotes, run, ship, shot, spawnMote, spawnMushroom, SMALL_BLOOM, splashes, tune, wreck, dropRaft, botTune, botLevel, takeAtom, takeJetCrash, takeChuteDrop, syncChutes, clearOwnedMines, clearOwnedChutes } from "@/game/sim";
+import { notePlaneDown, planeNotes, run, ship, shot, ghost, spawnMote, spawnMushroom, SMALL_BLOOM, CRASH_BLOOM, splashes, tune, wreck, dropRaft, botTune, botLevel, takeAtom, takeJetCrash, takeChuteDrop, syncChutes, clearOwnedMines, clearOwnedChutes } from "@/game/sim";
 
 export type SeaShip = {
   id: string;
@@ -17,6 +17,12 @@ export type SeaShip = {
   score?: number;
   born?: number;
   away?: boolean;
+  enter?: number;
+  y?: number;
+  pitch?: number;
+  roll?: number;
+  falling?: boolean;
+  clearing?: boolean;
 };
 
 export type SeaOrdnance = {
@@ -58,6 +64,7 @@ export const sea = {
   seat: "play" as "play" | "queue" | "watch",
   ahead: 0,
   queue: 0,
+  names: [] as string[],
   ships: [] as SeaShip[],
   jets: [] as SeaJet[],
   skybombs: [] as SeaSkybomb[],
@@ -85,15 +92,8 @@ function socketUrl() {
 
 function showShips(list: SeaShip[]) {
   const others = list.filter((item) => item.id !== sea.id);
-  for (let index = 0; index < peers.length; index++) {
-    const peer = peers[index];
-    const item = others[index];
-    if (!peer) continue;
-    if (!item) {
-      peer.humanId = "";
-      peer.dormant = true;
-      continue;
-    }
+  const used = new Set<number>();
+  const assign = (peer: (typeof peers)[number], item: SeaShip) => {
     peer.dormant = false;
     peer.bot = item.bot;
     peer.fromServer = true;
@@ -104,12 +104,13 @@ function showShips(list: SeaShip[]) {
       peer.sunkAge = 0;
       peer.x = item.x;
       peer.z = item.z;
+      peer.yaw = item.yaw;
     }
     peer.humanId = item.id;
     peer.name = item.name;
     peer.maxHp = 540;
-    peer.kills = item.kills ?? peer.kills ?? 0;
-    peer.score = item.score ?? peer.score ?? 0;
+    peer.kills = item.kills ?? 0;
+    peer.score = item.score ?? 0;
     peer.born = item.born ?? peer.born ?? 0;
     peer.away = Boolean(item.away);
     const flown = sea.jets.find((jet) => jet.id === item.id);
@@ -120,6 +121,10 @@ function showShips(list: SeaShip[]) {
       yaw: item.yaw,
       hp,
       speed: item.speed,
+      y: item.y ?? 0,
+      pitch: item.pitch ?? 0,
+      roll: item.roll ?? 0,
+      falling: Boolean(item.falling),
       jet: flown
         ? {
             x: flown.x,
@@ -134,12 +139,34 @@ function showShips(list: SeaShip[]) {
           }
         : null,
     });
+  };
+  for (const item of others) {
+    const index = peers.findIndex((peer) => peer.humanId === item.id);
+    if (index < 0) continue;
+    used.add(index);
+    assign(peers[index], item);
+  }
+  const fresh = others.filter((item) => !peers.some((peer) => peer.humanId === item.id));
+  fresh.sort((a, b) => Number(b.hp > 0) - Number(a.hp > 0));
+  for (const item of fresh) {
+    let index = peers.findIndex((peer, slot) => !used.has(slot) && (!peer.humanId || peer.dormant || peer.hp <= 0));
+    if (index < 0) index = peers.findIndex((_, slot) => !used.has(slot));
+    if (index < 0) continue;
+    used.add(index);
+    assign(peers[index], item);
+  }
+  for (let index = 0; index < peers.length; index++) {
+    if (used.has(index)) continue;
+    const peer = peers[index];
+    peer.humanId = "";
+    peer.dormant = true;
+    peer.fromServer = false;
   }
 }
 
 type Snap = { t: number; ships: SeaShip[] };
 const history: Snap[] = [];
-const local = { ready: false, id: "", x: 0, z: 0, yaw: 0, speed: 0 };
+const local = { ready: false, id: "", x: 0, z: 0, yaw: 0, speed: 0, born: -1 };
 let glideLeft = 0;
 
 function wrap(angle: number) {
@@ -174,25 +201,40 @@ function sample(id: string, when: number) {
   };
 }
 
+let jetCruise = 0;
+
 /** Draw the 60Hz dots as a smooth path. The local ship is stepped at 120Hz. */
 export function glideFrame(dt: number) {
   const step = 1 / 120;
   glideLeft = Math.min(0.05, glideLeft + dt);
   const controls = readControls();
+  const meNow = selfShip();
+  const entering = (meNow?.enter ?? 0) > 0;
+  ship.enter = meNow?.enter ?? 0;
   if (!local.ready) {
-    const me = selfShip();
-    if (!me) return null;
+    if (!meNow) return null;
     local.ready = true;
-    local.id = me.id;
-    local.x = me.x;
-    local.z = me.z;
-    local.yaw = me.yaw;
-    local.speed = me.speed;
+    local.id = meNow.id;
+    local.x = meNow.x;
+    local.z = meNow.z;
+    local.yaw = meNow.yaw;
+    local.speed = meNow.speed;
+    local.born = meNow.born ?? 0;
   }
+  const throttle = entering ? 0.78 : controls.throttle;
+  const steer = entering ? 0 : controls.steer;
+  if (shot.active) {
+    if (jetCruise <= 0) {
+      const aimed = Math.max(local.speed, Math.max(0, shipThrottle()) * 14.4);
+      jetCruise = Math.max(7.2, Math.min(14.4, aimed));
+    }
+  } else jetCruise = 0;
   while (glideLeft >= step) {
-    const target = controls.boostHeld ? 28 : controls.throttle * 16;
+    const target = shot.active ? jetCruise : !entering && controls.boostHeld ? 25.2 : throttle * 14.4;
     local.speed += (target - local.speed) * Math.min(1, step * 0.9);
-    const rate = controls.steer * 0.55 * (0.45 + Math.min(1, Math.abs(local.speed) / 16));
+    const astern = local.speed < -0.25 ? -1 : 1;
+    const way = Math.min(1, Math.abs(local.speed) / 8);
+    const rate = steer * tune.helm * way * astern;
     local.yaw += rate * step;
     local.x += -Math.sin(local.yaw) * local.speed * step;
     local.z += -Math.cos(local.yaw) * local.speed * step;
@@ -200,20 +242,22 @@ export function glideFrame(dt: number) {
   }
   const me = selfShip();
   if (me) {
-    if (!local.ready || local.id !== me.id) {
+    if (!local.ready || local.id !== me.id || local.born !== (me.born ?? 0)) {
       local.ready = true;
       local.id = me.id;
+      local.born = me.born ?? 0;
       local.x = me.x;
       local.z = me.z;
       local.yaw = me.yaw;
       local.speed = me.speed;
     } else {
       const gap = Math.hypot(me.x - local.x, me.z - local.z);
-      if (gap > 60) {
+      if (gap > 60 || ((me.enter ?? 0) > 0 && gap > 16)) {
         local.x = me.x;
         local.z = me.z;
         local.yaw = me.yaw;
         local.speed = me.speed;
+        local.born = me.born ?? 0;
       } else {
         const pull = 1 - Math.exp(-Math.min(dt, 0.05) * 2.4);
         local.x += (me.x - local.x) * pull;
@@ -364,13 +408,13 @@ function rememberShare(items: SeaEvent[] | undefined) {
       spawnMote(splashes, x, 2.6, z, 0, 9, 0, 1.8);
       spawnMote(splashes, x, 1.4, z, 5, 3, -3, 1.3);
       spawnMote(splashes, x, 1.4, z, -4, 4, 4, 1.3);
-      playBomb();
+      playBomb(0.22);
     }
     if (item.kind === "heal" && item.ship && typeof item.hp === "number") liftHp(item.ship, item.hp);
     if (item.kind === "splash" && Number.isFinite(item.x) && Number.isFinite(item.z)) {
       const x = item.x ?? 0;
       const z = item.z ?? 0;
-      if (item.cause === "torpedo") spawnMushroom(x, z, SMALL_BLOOM);
+      if (item.cause === "torpedo" || item.cause === "pier") spawnMushroom(x, z, SMALL_BLOOM);
       spawnMote(splashes, x, 1.3, z, 0, 6, 0, 1.05);
       spawnMote(splashes, x, 0.8, z, 2.4, 2, -1.6, 0.7);
       playStrike(0.45);
@@ -379,9 +423,12 @@ function rememberShare(items: SeaEvent[] | undefined) {
     const dead = typeof item.hp === "number" && item.hp <= 0;
     if (line) notePlaneDown(item.byName || "Sea", item.name || "a carrier", dead ? `${line}, and it sunk!` : line);
     if (item.kind === "bomb-hit" && Number.isFinite(item.x) && Number.isFinite(item.z)) {
+      spawnMushroom(item.x ?? 0, item.z ?? 0, SMALL_BLOOM);
       spawnMote(splashes, item.x ?? 0, 2.2, item.z ?? 0, 0, 5, 0, 1.15);
       spawnMote(splashes, item.x ?? 0, 1.4, item.z ?? 0, 2, 2, -1, 0.8);
       playBomb();
+    } else if (item.kind === "crash" && item.by && item.ship && item.by !== item.ship && Number.isFinite(item.x) && Number.isFinite(item.z)) {
+      spawnMushroom(item.x ?? 0, item.z ?? 0, CRASH_BLOOM);
     } else if (item.kind === "hull") {
       if ((item.cause === "mine" || item.cause === "torpedo") && Number.isFinite(item.x) && Number.isFinite(item.z)) {
         spawnMushroom(item.x ?? 0, item.z ?? 0, SMALL_BLOOM);
@@ -416,6 +463,11 @@ function rememberFeed(items: Array<{ id: number; killer: string; victim: string 
     if (seenFeed.has(item.id)) continue;
     seenFeed.add(item.id);
     if (item.victim === ship.name) wreck.sunkBy = item.killer;
+    if (item.killer !== "Falls") {
+      const wrecked = sea.ships.find((row) => row.name === item.victim && !row.falling);
+      if (wrecked) dropRaft(wrecked.x, wrecked.z);
+      else if (item.victim === ship.name && !run.falling) dropRaft(ship.x, ship.z);
+    }
     if (alreadySunk(item.victim)) continue;
     const blow = planeNotes.find(
       (note) =>
@@ -450,6 +502,7 @@ function applyWorld(data: {
   seat?: "play" | "queue" | "watch";
   ahead?: number;
   queue?: number;
+  names?: string[];
   kills?: number;
   feed?: Array<{ id: number; killer: string; victim: string }>;
   events?: SeaEvent[];
@@ -468,6 +521,7 @@ function applyWorld(data: {
   sea.seat = data.seat === "queue" || data.seat === "watch" ? data.seat : "play";
   sea.ahead = data.ahead ?? 0;
   sea.queue = data.queue ?? 0;
+  sea.names = data.names ?? [];
   sea.ships = data.ships ?? [];
   sea.jets = data.jets ?? [];
   sea.skybombs = data.skybombs ?? [];
@@ -494,9 +548,11 @@ function applyWorld(data: {
   }
   rememberShare(data.events);
   showShips(sea.ships);
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("keel-sea"));
   const me = sea.ships.find((item) => item.id === sea.id);
   if (me && ship.started) {
     if (me.name) ship.name = me.name;
+    ship.enter = me.enter ?? 0;
     paintHp(me.hp, me.x, me.z);
     if (typeof data.kills === "number") run.kills = data.kills;
     else if (typeof me.kills === "number") run.kills = me.kills;
@@ -525,7 +581,22 @@ function sendInput(ws: WebSocket, forced = false) {
         gun: controls?.gunHeld ?? false,
         bomb: controls?.bombHeld ?? false,
       }
-    : null;
+    : ghost.live
+      ? {
+          x: ghost.x,
+          y: ghost.y,
+          z: ghost.z,
+          nx: ghost.nx,
+          ny: ghost.ny,
+          nz: ghost.nz,
+          vx: ghost.nx * ghost.speed,
+          vy: ghost.ny * ghost.speed,
+          vz: ghost.nz * ghost.speed,
+          gun: false,
+          bomb: false,
+          eject: true,
+        }
+      : null;
   ws.send(
     JSON.stringify({
       t: "in",
@@ -535,6 +606,13 @@ function sendInput(ws: WebSocket, forced = false) {
       mine: controls?.bombHeld ?? false,
       torpedo: controls?.torpedoHeld ?? false,
       crashRounds: tune.crashRounds,
+      chuteFall: tune.chuteFall,
+      torpedoDamage: tune.torpedoDamage,
+      torpedoWait: tune.torpedoWait,
+      torpedoSpeed: tune.torpedoSpeed,
+      enterHold: tune.enterHold,
+      pastEdge: tune.pastEdge,
+      helm: tune.helm,
       bombFall: botTune.fall,
       bombHeight: botTune.height,
       botDrive: botLevel(botTune.ships),
@@ -596,7 +674,7 @@ export function connectSea(name: string, watch = false) {
     window.clearTimeout(fail);
     const token = readSeat();
     if (wantDeploy) {
-      ws.send(JSON.stringify({ t: "deploy", name: wantDeploy, resume: token }));
+      ws.send(JSON.stringify({ t: "deploy", name: wantDeploy, enterHold: tune.enterHold, pastEdge: tune.pastEdge }));
       wantDeploy = null;
       return;
     }
@@ -666,9 +744,8 @@ export function connectSea(name: string, watch = false) {
 
 export function deploySea(name: string) {
   wantDeploy = name;
-  const token = readSeat();
   if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ t: "deploy", name, resume: token }));
+    socket.send(JSON.stringify({ t: "deploy", name, enterHold: tune.enterHold, pastEdge: tune.pastEdge }));
     wantDeploy = null;
     return true;
   }

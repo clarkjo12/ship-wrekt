@@ -260,8 +260,8 @@ export function mixWhistle(dist: number | null, progress: number, loud: number) 
   }
   const along = 1 - Math.min(1, Math.max(0, (dist - 28) / 920));
   const shaped = Math.pow(along, 1.35);
-  const fall = 0.62 + 0.38 * Math.min(1, Math.max(0, progress));
-  const level = Math.max(0.0001, 0.016 * loud * (0.12 + 0.88 * shaped) * fall);
+  const fall = 0.7 + 0.3 * Math.min(1, Math.max(0, progress));
+  const level = Math.max(0.0001, 0.28 * loud * (0.85 + 0.15 * shaped) * fall);
   whistleGain.gain.setTargetAtTime(level, now, 0.06);
   const pitch = 1720 - progress * 780 - (1 - shaped) * 160;
   const tone = Math.max(380, pitch);
@@ -270,14 +270,15 @@ export function mixWhistle(dist: number | null, progress: number, loud: number) 
   whistleFilter.frequency.setTargetAtTime(tone, now, 0.08);
 }
 
-/** Quiet in the middle. A long rise toward the rim, then the peak on the drop until reset. */
+/** Quiet in the middle. The same rise on either side of the rim, then the peak on the drop. */
 export function mixFalls(dist: number, hold: boolean) {
   if (!ctx) return;
   ensureFalls();
   if (!fallsGain || !fallsFilter || !fallsHiss || !hissFilter) return;
   const lip = WORLD_R - 8;
-  const start = lip - 190;
-  const along = dist <= start ? 0 : Math.min(1, (dist - start) / (lip - start));
+  const reach = 190;
+  const gap = Math.abs(dist - lip);
+  const along = gap >= reach ? 0 : 1 - gap / reach;
   const shaped = Math.pow(along, 1.15);
   const roar = hold ? 0.175 : shaped * 0.126;
   const hiss = hold ? 0.091 : shaped * 0.059;
@@ -416,19 +417,45 @@ export function playMine() {
   osc.stop(now + 0.2);
 }
 
-export function playBomb() {
+export function playSkybomb() {
+  startEngine();
+  if (!ctx) return false;
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(980, now);
+  osc.frequency.exponentialRampToValueAtTime(180, now + 1.35);
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(2400, now);
+  filter.frequency.exponentialRampToValueAtTime(420, now + 1.35);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
+  osc.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(now);
+  osc.stop(now + 1.5);
+  return true;
+}
+
+export function playBomb(peak = 0.07) {
   if (!ctx) return;
+  const now = ctx.currentTime;
+  const hold = peak > 0.1 ? 0.75 : 0.3;
   const osc = ctx.createOscillator();
   osc.type = "sine";
-  osc.frequency.setValueAtTime(130, ctx.currentTime);
-  osc.frequency.exponentialRampToValueAtTime(42, ctx.currentTime + 0.28);
+  osc.frequency.setValueAtTime(peak > 0.1 ? 90 : 130, now);
+  osc.frequency.exponentialRampToValueAtTime(peak > 0.1 ? 28 : 42, now + hold * 0.85);
   const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.07, ctx.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.3);
+  gain.gain.setValueAtTime(peak, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + hold);
   osc.connect(gain);
   gain.connect(ctx.destination);
   osc.start();
-  osc.stop(ctx.currentTime + 0.3);
+  osc.stop(now + hold);
 }
 
 export function stopEngineTimer() {

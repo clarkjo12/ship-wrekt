@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { sea } from "@/game/sea";
 import { boot } from "@/game/boot";
-import { shot } from "@/game/sim";
+import { shot, fallsProgress } from "@/game/sim";
 import { peers, sorties, stepPeers } from "@/game/peers";
 import { surfacePose } from "@/game/waves";
 import { buildCarrier } from "@/components/helm/parts";
@@ -19,7 +19,7 @@ function seatName(tag: THREE.Sprite, camera: THREE.Camera, grow: number) {
   if (!parent) return;
   parent.getWorldPosition(tagAnchor);
   nameNorth.set(0, 1, 0).applyQuaternion(camera.quaternion);
-  tagAnchor.addScaledVector(nameNorth, 14 + grow * 2.4);
+  tagAnchor.addScaledVector(nameNorth, 22 + grow * 1.4);
   parent.worldToLocal(tagAnchor);
   tag.position.copy(tagAnchor);
 }
@@ -90,7 +90,7 @@ function nameSprite(name: string, _hull: string) {
     map: texture,
     transparent: true,
     depthWrite: false,
-    depthTest: false,
+    depthTest: true,
     fog: false,
   });
   const sprite = new THREE.Sprite(material);
@@ -155,8 +155,8 @@ export function Peers() {
     rotors.current.forEach((group) => {
       if (group) group.rotation.y += dt * 12;
     });
+    for (const peer of peers) peer.doomed = false;
     if (sea.skybombs.length > 0) {
-      for (const peer of peers) peer.doomed = false;
       for (const bomb of sea.skybombs) {
         let near: (typeof peers)[number] | null = null;
         let best = 200 * 200;
@@ -179,9 +179,8 @@ export function Peers() {
       const dist = parent
         ? state.camera.position.distanceTo(parent.getWorldPosition(tagAnchor))
         : state.camera.position.distanceTo(tag.getWorldPosition(tagAnchor));
-      const grow = flying
-        ? THREE.MathUtils.clamp(dist / 36, 1.6, 22)
-        : THREE.MathUtils.clamp(1 + Math.max(0, dist - 180) / 90, 1, 8);
+      const helm = THREE.MathUtils.clamp(1 + Math.max(0, dist - 180) / 90, 1, 8);
+      const grow = flying ? Math.min(6, helm * 1.4) : helm;
       tag.scale.set(14 * grow, 4.8 * grow, 1);
       seatName(tag, state.camera, grow);
     }
@@ -298,16 +297,23 @@ function PeerHull({
       mat.sternMat.userData.stern = sternKey;
       repaintStern(mat.sternMat, peer.name.toUpperCase(), peer.hull);
     }
-    node.visible = Boolean(peer.humanId) && peer.fromServer && (!peer.dormant || Boolean(peer.humanId));
+    node.visible = !peer.dormant && (peer.fromServer || !sea.on);
     const time = state.clock.elapsedTime;
+    const falling = peer.falling && peer.hp <= 0;
     const floated = surfacePose(peer.x, peer.z, peer.yaw, time);
-    const age = peer.hp <= 0 ? peer.sunkAge : 0;
-    const sink = age > 2.6 ? Math.min(32, (age - 2.6) * 7) : 0;
+    const age = !falling && peer.hp <= 0 ? peer.sunkAge : 0;
+    const sink = age > 2.6 ? Math.min(42, (age - 2.6) * 7) : 0;
+    const dive = age > 2.6 ? Math.min(0.9, (age - 2.6) * 0.22) : 0;
     const list = age > 0 ? Math.min(1.15, age * 0.2) : 0;
     node.rotation.order = "YXZ";
-    node.position.set(peer.x, floated.y + 1.55 - sink, peer.z);
-    node.rotation.set(floated.pitch, peer.yaw, floated.roll + list * 0.4);
-    if (tag) tag.visible = !peer.doomed && peer.hp > 0;
+    if (falling) {
+      node.position.set(peer.x, peer.y, peer.z);
+      node.rotation.set(peer.pitch, peer.yaw, peer.roll);
+    } else {
+      node.position.set(peer.x, floated.y + 1.55 - sink, peer.z);
+      node.rotation.set(floated.pitch + dive, peer.yaw, floated.roll + list * 0.4);
+    }
+    if (tag) tag.visible = peer.hp > 0 && !falling && fallsProgress(peer.x, peer.z) >= 0.5;
   });
 
   return (

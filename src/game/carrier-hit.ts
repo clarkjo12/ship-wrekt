@@ -1,6 +1,6 @@
 /** Local boxes: beam, height, length. Matched to the mesh, including the thin mast. */
 export const CARRIER_BOXES: ReadonlyArray<readonly [number, number, number, number, number, number]> = [
-  [-4.18, 4.18, -0.09, 0.13, -12.97, 13.27],
+  [-4.18, 4.18, -0.2, 1.7, -12.97, 13.27],
   [-2.71, 2.71, -2.43, -0.33, -10.04, 11.44],
   [2.99, 4.71, 0.33, 2.11, 2.37, 8.43],
   [3.15, 4.55, 2.07, 3.03, 4.48, 7.92],

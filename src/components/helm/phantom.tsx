@@ -149,25 +149,52 @@ export function RunwayLights() {
   );
 }
 
-const TOWER_WINDOWS: ReadonlyArray<readonly [number, number, number]> = [
-  [3.14, 3.42, 5.75],
-  [3.14, 3.42, 6.2],
-  [3.14, 3.42, 6.65],
-  [3.14, 3.42, 7.1],
-  [2.96, 2.62, 4.7],
-  [2.96, 2.62, 5.45],
-  [2.96, 2.62, 6.2],
-  [2.96, 2.62, 6.95],
-  [2.96, 2.62, 7.7],
-  [2.74, 1.55, 3.45],
-  [2.74, 1.55, 4.15],
-  [2.74, 1.55, 4.85],
+const TOWER_WINDOWS: ReadonlyArray<readonly [number, number, number, "x" | "z"]> = [
+  [3.14, 3.42, 5.75, "x"],
+  [3.14, 3.42, 6.2, "x"],
+  [3.14, 3.42, 6.65, "x"],
+  [3.14, 3.42, 7.1, "x"],
+  [2.96, 2.62, 4.7, "x"],
+  [2.96, 2.62, 5.45, "x"],
+  [2.96, 2.62, 6.2, "x"],
+  [2.96, 2.62, 6.95, "x"],
+  [2.96, 2.62, 7.7, "x"],
+  [2.74, 1.55, 3.45, "x"],
+  [2.74, 1.55, 4.15, "x"],
+  [2.74, 1.55, 4.85, "x"],
+  [4.52, 3.42, 5.85, "x"],
+  [4.52, 3.42, 6.55, "x"],
+  [4.52, 3.42, 7.15, "x"],
+  [4.7, 2.62, 4.85, "x"],
+  [4.7, 2.62, 5.7, "x"],
+  [4.7, 2.62, 6.55, "x"],
+  [4.7, 2.62, 7.4, "x"],
+  [4.9, 1.55, 3.6, "x"],
+  [4.9, 1.55, 4.7, "x"],
+  [4.9, 1.55, 5.8, "x"],
+  [4.9, 1.55, 6.9, "x"],
+  [3.25, 1.45, 1.68, "z"],
+  [3.9, 1.45, 1.68, "z"],
+  [4.5, 1.45, 1.68, "z"],
+  [3.4, 2.5, 4.08, "z"],
+  [4.3, 2.5, 4.08, "z"],
+  [3.3, 1.45, 9.08, "z"],
+  [3.95, 1.45, 9.08, "z"],
+  [4.55, 1.45, 9.08, "z"],
+  [3.45, 2.55, 8.28, "z"],
+  [4.25, 2.55, 8.28, "z"],
 ];
 
-function TowerWindow({ position }: { position: readonly [number, number, number] }) {
+function TowerWindow({
+  position,
+  face,
+}: {
+  position: readonly [number, number, number];
+  face: "x" | "z";
+}) {
   return (
     <mesh position={position} userData={{ glow: 1 }}>
-      <boxGeometry args={[0.05, 0.18, 0.32]} />
+      <boxGeometry args={face === "z" ? [0.32, 0.18, 0.05] : [0.05, 0.18, 0.32]} />
       <meshBasicMaterial color={lift("#ffd2a1")} transparent opacity={0} toneMapped={false} />
     </mesh>
   );
@@ -188,7 +215,7 @@ export function TowerLights() {
     <group>
       <group ref={windows} visible={false}>
         {TOWER_WINDOWS.map((spot) => (
-          <TowerWindow key={`${spot[1]}-${spot[2]}`} position={spot} />
+          <TowerWindow key={`t-${spot[0]}-${spot[1]}-${spot[2]}`} position={[spot[0], spot[1], spot[2]]} face={spot[3]} />
         ))}
       </group>
       <group ref={beacons} visible={false}>

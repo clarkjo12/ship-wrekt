@@ -3,14 +3,14 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { BallCollider, CuboidCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { lobby } from "@/game/lobby";
-import { peers, watchedPeer } from "@/game/peers";
-import { ship, shot, rounds, bombs, splashes, torpedoes, wreck, tune, blooms, botTune } from "@/game/sim";
+import { peers, sorties, watchedPeer } from "@/game/peers";
+import { ship, shot, ghost, rounds, bombs, splashes, torpedoes, wreck, tune, blooms, kablams, botTune, WORLD_R, run, seaVeil } from "@/game/sim";
 import { skyAngle } from "@/game/sky";
 import { waveHeight } from "@/game/waves";
 import { Lamp, Phantom, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
 import { sea } from "@/game/sea";
-import { mixWhistle } from "@/game/audio";
+import { mixWhistle, playSkybomb } from "@/game/audio";
 import { boot } from "@/game/boot";
 
 const eye = new THREE.Vector3();
@@ -333,40 +333,107 @@ export function ChaseRig() {
   const { camera } = useThree();
   const armed = useRef(false);
   const wasStarted = useRef(false);
+  const wasEntering = useRef(false);
+  const lastWatch = useRef("");
   const boostCam = useRef(0);
+  const birdT = useRef(-1);
+  const birdFrom = useRef(new THREE.Vector3());
+  const birdAim = useRef(new THREE.Vector3());
+  const birdFov = useRef(42);
+  const fallLock = useRef(false);
+  const fallEye = useRef(new THREE.Vector3());
+  const splashFocus = useRef("");
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
+    if (ship.started && (run.falling || run.over) && !seaVeil.reveal) {
+      if (!fallLock.current) {
+        fallLock.current = true;
+        fallEye.current.copy(camera.position);
+      }
+      camera.position.copy(fallEye.current);
+      smoothLook.set(ship.x, ship.y, ship.z);
+      camera.up.copy(worldUp);
+      camera.lookAt(smoothLook);
+      const dist = Math.max(8, camera.position.distanceTo(smoothLook));
+      const fov = camera instanceof THREE.PerspectiveCamera ? camera.fov : 50;
+      const span = 18 / dist / (2 * Math.tan((fov * Math.PI) / 360));
+      if (run.over && span < 0.32) seaVeil.alpha = Math.min(1, seaVeil.alpha + dt / 0.35);
+      if (seaVeil.alpha >= 1) seaVeil.reveal = true;
+      const veil = document.getElementById("sea-veil");
+      if (veil) veil.style.opacity = String(seaVeil.alpha);
+      return;
+    }
+    fallLock.current = false;
+    if (seaVeil.alpha > 0) seaVeil.alpha = Math.max(0, seaVeil.alpha - dt / 0.45);
+    if (!run.falling && !run.over && seaVeil.alpha <= 0) seaVeil.reveal = false;
+    const veil = document.getElementById("sea-veil");
+    if (veil) veil.style.opacity = String(seaVeil.alpha);
     const want = ship.boosting ? 1 : 0;
     boostCam.current += (want - boostCam.current) * Math.min(1, dt * 2.4);
     const pull = boostCam.current;
     boot.view = true;
-    const watching = !ship.started
-      ? peers.reduce<(typeof peers)[number] | null>((best, peer) => {
-          if (!peer.fromServer || peer.dormant || peer.hp <= 0) return best;
-          if (!best || peer.hp > best.hp) return best;
-          return best;
-        }, null)
-      : lobby.seat === "queue"
-        ? watchedPeer()
-        : null;
-    if (!ship.started && !watching) return;
+    const own = sea.ships.find((item) => item.id === sea.id);
+    const entrance = Boolean(own && ((own.enter ?? 0) > 0 || ship.enter > 0));
+    const arriving = ship.started && (ship.pendingDrop || entrance);
+    const backToSea = run.over || (run.falling && run.fallAge > 1.35);
+    const splashView = !ship.started || backToSea;
+    const leader = peers.reduce<(typeof peers)[number] | null>((best, peer) => {
+      if (!peer.fromServer || peer.dormant || peer.hp <= 0 || peer.falling) return best;
+      if (!best) return peer;
+      if (peer.kills !== best.kills) return peer.kills > best.kills ? peer : best;
+      return (peer.born || 1e9) < (best.born || 1e9) ? peer : best;
+    }, null);
+    const splashHeld = peers.find(
+      (peer) =>
+        (peer.humanId || peer.id) === splashFocus.current &&
+        peer.fromServer &&
+        !peer.dormant &&
+        peer.hp > 0 &&
+        !peer.falling,
+    );
+    const splashWho = splashHeld ?? leader;
+    if (splashView && splashWho) splashFocus.current = splashWho.humanId || splashWho.id;
+    const watching = splashView ? splashWho : !arriving && lobby.seat === "queue" ? watchedPeer() : null;
+    const leadJet = watching && !splashView && lobby.seat === "queue" ? sorties[peers.indexOf(watching)] : null;
+    if (splashView && !watching) return;
+    if (ship.pendingDrop && !own) return;
     let fov = 42;
     let flying = false;
-    if (watching && "x" in watching) {
+    if (watching && leadJet?.live) {
+      const back = 16;
+      eye.set(
+        leadJet.x - leadJet.nx * back,
+        leadJet.y - leadJet.ny * back + 3.2,
+        leadJet.z - leadJet.nz * back,
+      );
+      aim.set(
+        leadJet.x + leadJet.nx * 28,
+        leadJet.y + leadJet.ny * 28 + 1.2,
+        leadJet.z + leadJet.nz * 28,
+      );
+      fov = 54;
+    } else if (watching && "x" in watching) {
       const yaw = watching.yaw;
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);
-      const follow = ship.started ? 61 : 78;
-      const height = ship.started ? 24 : 28;
+      const follow = splashView ? 78 : 61;
+      const height = splashView ? 28 : 24;
       eye.set(watching.x - fx * follow + Math.cos(yaw) * 6, height, watching.z - fz * follow - Math.sin(yaw) * 6);
       aim.set(watching.x + fx * 28, 3.2, watching.z + fz * 28);
-      fov = ship.started ? 42 : 52;
+      fov = splashView ? 52 : 42;
     } else if (!ship.started) {
       return;
     } else {
       quat.set(ship.qx, ship.qy, ship.qz, ship.qw);
       fov = ship.bridge ? 52 : 40;
-      if (shot.active) {
+      if (shot.active && shot.wet) {
+        const hx = -Math.sin(shot.yaw);
+        const hz = -Math.cos(shot.yaw);
+        eye.set(shot.x - hx * 52, shot.y + 30, shot.z - hz * 52);
+        aim.set(shot.x, shot.y + 0.8, shot.z);
+        flightUp.set(0, 1, 0);
+        fov = 50;
+      } else if (shot.active) {
       flying = true;
       const back = tune.jetZoom * (1 + pull * 0.18);
       const sp = Math.sin(shot.pitch);
@@ -398,22 +465,85 @@ export function ChaseRig() {
     } else {
       const surface = wreck.sinking && wreck.age >= 2.6 ? 1.6 : ship.y;
       const speed = Math.min(1, Math.abs(ship.speed) / 18);
-      const follow = 61 + speed * 11 + pull * 12;
-      eye.set(
-        ship.x - ship.fx * follow + ship.rx * 4.5,
-        surface + 22 + speed * 3.2 + pull * 3.4,
-        ship.z - ship.fz * follow + ship.rz * 4.5,
+      const fromLip = Math.abs(Math.hypot(ship.x, ship.z) - WORLD_R);
+      const approach = THREE.MathUtils.clamp((fromLip - 6) / 50, 0, 1);
+      const outside = Math.hypot(ship.x, ship.z) - WORLD_R;
+      const start = Math.max(20, tune.enterHold);
+      const along = ship.enter > 0 ? THREE.MathUtils.clamp((start - outside) / Math.max(1, start - 14), 0, 1) : 1;
+      const handoff = along * along * (3 - 2 * along);
+      const playFollow = 61 + speed * 11 + pull * 12;
+      const playHeight = 22 + speed * 3.2 + pull * 3.4;
+      const follow = THREE.MathUtils.lerp(THREE.MathUtils.lerp(32, 100, approach), playFollow, handoff);
+      const height = THREE.MathUtils.lerp(THREE.MathUtils.lerp(10, 16, approach), playHeight, handoff);
+      const side = 4.5 * handoff;
+      eye.set(ship.x - ship.fx * follow + ship.rx * side, surface + height, ship.z - ship.fz * follow + ship.rz * side);
+      aim.set(
+        ship.x + ship.fx * THREE.MathUtils.lerp(70, 8 + speed * 5, handoff),
+        surface + THREE.MathUtils.lerp(9, 8, handoff),
+        ship.z + ship.fz * THREE.MathUtils.lerp(70, 8 + speed * 5, handoff),
       );
-      aim.set(ship.x + ship.fx * (8 + speed * 5), surface + 1.2, ship.z + ship.fz * (8 + speed * 5));
-      fov += speed * 3.5 + pull * 2.2;
+      fov += THREE.MathUtils.lerp(8, speed * 3.5, handoff) + pull * 2.2;
     }
     }
     const gap = camera.position.distanceTo(eye);
-    const follow = flying ? 2.6 : 2.7;
+    const follow = shot.wet ? 7.5 : flying ? 2.6 : 2.7;
     const lookRate = flying ? 4.8 : follow;
     const justStarted = ship.started && !wasStarted.current;
     wasStarted.current = ship.started;
-    const snap = ship.started ? !armed.current || gap > 90 || justStarted : !armed.current;
+    const enteringNow = ship.enter > 0 && !run.falling && !run.over;
+    const enterBegan = enteringNow && !wasEntering.current;
+    wasEntering.current = enteringNow;
+    const watchId = watching ? ("humanId" in watching ? watching.humanId || watching.id : "") : "";
+    const watchFlip = watchId !== lastWatch.current;
+    lastWatch.current = watchId;
+    if ((justStarted || enterBegan) && armed.current && birdT.current < 0) {
+      birdT.current = 0;
+      birdFrom.current.copy(camera.position);
+      birdAim.current.copy(smoothLook);
+      birdFov.current = camera instanceof THREE.PerspectiveCamera ? camera.fov : 42;
+    }
+    const lift = Math.max(40, tune.birdLift);
+    if (birdT.current >= 0) {
+      const dur = Math.max(0.4, tune.birdTime);
+      birdT.current += dt;
+      const u = Math.min(1, birdT.current / dur);
+      const glide = u * u * u * (u * (u * 6 - 15) + 10);
+      const hump = Math.sin(Math.PI * glide) ** 2;
+      camera.position.lerpVectors(birdFrom.current, eye, glide);
+      camera.position.y += hump * lift;
+      const scoreBoat =
+        peers.find(
+          (peer) =>
+            (peer.humanId || peer.id) === splashFocus.current &&
+            peer.fromServer &&
+            !peer.dormant &&
+            peer.hp > 0 &&
+            !peer.falling,
+        ) ?? leader;
+      if (scoreBoat) flightLook.set(scoreBoat.x, scoreBoat.y + 4, scoreBoat.z);
+      if (scoreBoat) {
+        const onto = THREE.MathUtils.smoothstep(glide, 0.06, 0.28);
+        const off = THREE.MathUtils.smoothstep(glide, 0.72, 1);
+        smoothLook.lerpVectors(birdAim.current, flightLook, onto);
+        smoothLook.lerp(aim, off);
+      } else {
+        smoothLook.lerpVectors(birdAim.current, aim, glide);
+      }
+      camera.up.lerp(worldUp, 0.2);
+      if (camera.up.lengthSq() < 1e-4) camera.up.copy(worldUp);
+      else camera.up.normalize();
+      camera.lookAt(smoothLook);
+      if (camera instanceof THREE.PerspectiveCamera) {
+        camera.fov = THREE.MathUtils.lerp(birdFov.current, fov, glide);
+        camera.updateProjectionMatrix();
+      }
+      if (u >= 1) birdT.current = -1;
+      armed.current = true;
+      return;
+    }
+    const snap = ship.started
+      ? !armed.current || backToSea || (gap > 90 && ship.enter <= 0) || (lobby.seat === "queue" && watchFlip)
+      : true;
     const blend = snap ? 1 : 1 - Math.exp(-follow * dt);
     const lookBlend = snap ? 1 : 1 - Math.exp(-lookRate * dt);
     camera.position.lerp(eye, blend);
@@ -436,7 +566,7 @@ function BoostFlame() {
   const nozzles = useRef<Array<THREE.Group | null>>([]);
   useFrame(() => {
     const flame = Math.max(0, glow.flame);
-    const show = shot.active && ship.boosting && flame > 0.02;
+    const show = shot.active && !shot.wet && ship.boosting && flame > 0.02;
     const t = performance.now() * 0.001;
     const flicker = 0.82 + Math.sin(t * 46) * 0.1 + Math.sin(t * 91) * 0.06;
     const s = flicker * (0.35 + flame * 0.65);
@@ -479,12 +609,208 @@ function BoostFlame() {
   );
 }
 
+const TRAIL_N = 120;
+const TRAIL_LIFE = 2.8;
+const TRAIL_STEP = 0.32;
+const rig = new THREE.Object3D();
+const tipV = new THREE.Vector3();
+const LEFT_WING = new THREE.Vector3(-0.75, 0.33, 0.56);
+const RIGHT_WING = new THREE.Vector3(0.75, 0.33, 0.56);
+
+function wingTips(
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  pitch: number,
+  roll: number,
+  nx: number,
+  ny: number,
+  nz: number,
+) {
+  const sp = Math.sin(pitch);
+  const cp = Math.cos(pitch);
+  rig.up.set(Math.sin(yaw) * sp, cp, Math.cos(yaw) * sp);
+  rig.position.set(x, y, z);
+  rig.lookAt(x - nx, y - ny, z - nz);
+  rig.rotateZ(roll);
+  rig.updateMatrixWorld(true);
+  tipV.copy(LEFT_WING).applyMatrix4(rig.matrixWorld);
+  const left = { x: tipV.x, y: tipV.y, z: tipV.z };
+  tipV.copy(RIGHT_WING).applyMatrix4(rig.matrixWorld);
+  const right = { x: tipV.x, y: tipV.y, z: tipV.z };
+  return { left, right };
+}
+
+function JetTrails() {
+  const count = sorties.length + 1;
+  const geos = useMemo(
+    () =>
+      Array.from({ length: count * 2 }, () => {
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute("position", new THREE.BufferAttribute(new Float32Array(TRAIL_N * 3), 3));
+        geom.setAttribute("tint", new THREE.BufferAttribute(new Float32Array(TRAIL_N * 4), 4));
+        geom.setDrawRange(0, 0);
+        return geom;
+      }),
+    [count],
+  );
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        vertexShader: `
+          attribute vec4 tint;
+          varying vec4 vTint;
+          void main() {
+            vTint = tint;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          varying vec4 vTint;
+          void main() {
+            gl_FragColor = vTint;
+          }
+        `,
+      }),
+    [],
+  );
+  const history = useRef(
+    Array.from({ length: count }, () => ({
+      left: [] as Array<{ x: number; y: number; z: number; born: number; hot: number }>,
+      right: [] as Array<{ x: number; y: number; z: number; born: number; hot: number }>,
+    })),
+  );
+
+  useFrame(() => {
+    const now = performance.now() * 0.001;
+    const sources: Array<ReturnType<typeof wingTips> & { hot: number } | null> = [
+      shot.active && !shot.wet
+        ? {
+            ...wingTips(shot.x, shot.y, shot.z, shot.yaw, shot.pitch, shot.roll, shot.nx, shot.ny, shot.nz),
+            hot: ship.boosting ? 1 : 0,
+          }
+        : null,
+    ];
+    for (const sortie of sorties) {
+      sources.push(
+        sortie.live
+          ? {
+              ...wingTips(sortie.x, sortie.y, sortie.z, sortie.yaw, sortie.pitch, sortie.roll, sortie.nx, sortie.ny, sortie.nz),
+              hot: 0,
+            }
+          : null,
+      );
+    }
+    const write = (
+      geom: THREE.BufferGeometry,
+      list: Array<{ x: number; y: number; z: number; born: number; hot: number }>,
+    ) => {
+      const positions = geom.getAttribute("position") as THREE.BufferAttribute;
+      const colors = geom.getAttribute("tint") as THREE.BufferAttribute;
+      const n = list.length;
+      if (n < 2) {
+        geom.setDrawRange(0, 0);
+        return;
+      }
+      for (let p = 0; p < n; p++) {
+        const point = list[p];
+        positions.setXYZ(p, point.x, point.y, point.z);
+        const along = p / (n - 1);
+        const age = Math.min(1, (now - point.born) / TRAIL_LIFE);
+        const fade = (1 - age) * (0.2 + along * 0.8);
+        const hot = point.hot;
+        colors.setXYZW(p, 0.94 + hot * 0.06, 0.96 - hot * 0.18, 0.98 - hot * 0.42, fade * (hot ? 0.95 : 0.8));
+      }
+      positions.needsUpdate = true;
+      colors.needsUpdate = true;
+      geom.setDrawRange(0, n);
+    };
+    for (let i = 0; i < count; i++) {
+      const trail = history.current[i];
+      const src = sources[i];
+      for (const side of ["left", "right"] as const) {
+        const list = trail[side];
+        if (src) {
+          const tip = src[side];
+          if (list.length < 2) {
+            list.push({ ...tip, born: now, hot: src.hot });
+          } else {
+            const committed = list[list.length - 2];
+            const head = list[list.length - 1];
+            const gap = Math.hypot(tip.x - committed.x, tip.y - committed.y, tip.z - committed.z);
+            if (gap >= TRAIL_STEP) list.push({ ...tip, born: now, hot: src.hot });
+            else {
+              head.x = tip.x;
+              head.y = tip.y;
+              head.z = tip.z;
+              head.born = now;
+              head.hot = src.hot;
+            }
+            if (list.length > TRAIL_N) list.shift();
+          }
+        }
+        while (list.length && now - list[0].born > TRAIL_LIFE) list.shift();
+      }
+      write(geos[i * 2], trail.left);
+      write(geos[i * 2 + 1], trail.right);
+    }
+  });
+
+  const lines = useMemo(
+    () =>
+      geos.map((geometry) => {
+        const line = new THREE.Line(geometry, material);
+        line.frustumCulled = false;
+        line.renderOrder = 6;
+        return line;
+      }),
+    [geos, material],
+  );
+
+  return (
+    <>
+      {lines.map((line, index) => (
+        <primitive key={index} object={line} />
+      ))}
+    </>
+  );
+}
+
+function GhostJet() {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    mesh.visible = ghost.live;
+    if (!ghost.live) return;
+    mesh.position.set(ghost.x, ghost.y, ghost.z);
+    const sp = Math.sin(ghost.pitch);
+    const cp = Math.cos(ghost.pitch);
+    flightUp.set(Math.sin(ghost.yaw) * sp, cp, Math.cos(ghost.yaw) * sp);
+    mesh.up.copy(flightUp);
+    flightLook.set(ghost.x - ghost.nx, ghost.y - ghost.ny, ghost.z - ghost.nz);
+    mesh.lookAt(flightLook);
+    mesh.rotateZ(ghost.roll);
+  });
+  return (
+    <group ref={ref} visible={false}>
+      <Suspense fallback={null}>
+        <Phantom />
+      </Suspense>
+    </group>
+  );
+}
+
 export function Flyer() {
   const ref = useRef<THREE.Group>(null);
   useFrame(() => {
     const mesh = ref.current;
     if (!mesh) return;
-    const show = shot.active;
+    const show = shot.active && !shot.wet;
     mesh.visible = show;
     if (!show) return;
     mesh.position.set(shot.x, shot.y, shot.z);
@@ -515,12 +841,38 @@ function Ordnance() {
     () =>
       splashes.map(
         () =>
-          new THREE.MeshBasicMaterial({
-            color: "#e7eef2",
+          new THREE.ShaderMaterial({
+            uniforms: { uTime: { value: 0 }, uOpacity: { value: 0.5 } },
             transparent: true,
-            opacity: 0.5,
             depthWrite: false,
             toneMapped: false,
+            side: THREE.DoubleSide,
+            vertexShader: /* glsl */ `
+              uniform float uTime;
+              float waveHeight(vec2 p, float t) {
+                float h = sin(p.x * 0.014 + t * 0.20) * 0.50;
+                h += sin(p.y * 0.017 - t * 0.16 + 0.6) * 0.34;
+                h += sin(p.x * 0.036 + t * 0.48) * 0.78;
+                h += sin(p.y * 0.052 + t * 0.39 + 1.4) * 0.46;
+                h += sin((p.x + p.y) * 0.078 + t * 0.68) * 0.24;
+                h += sin(p.x * 0.19 - p.y * 0.16 + t * 1.28) * 0.075;
+                h += sin(p.x * 0.43 + p.y * 0.36 - t * 1.72) * 0.034;
+                h += sin(p.x * 0.82 - p.y * 0.70 + t * 2.08) * 0.018;
+                h += sin(p.x * 1.34 + p.y * 1.12 - t * 2.7) * 0.008;
+                return h;
+              }
+              void main() {
+                vec4 world = modelMatrix * vec4(position, 1.0);
+                world.y = waveHeight(world.xz, uTime) + 0.08;
+                gl_Position = projectionMatrix * viewMatrix * world;
+              }
+            `,
+            fragmentShader: /* glsl */ `
+              uniform float uOpacity;
+              void main() {
+                gl_FragColor = vec4(0.91, 0.95, 0.96, uOpacity);
+              }
+            `,
           }),
       ),
     [],
@@ -594,9 +946,11 @@ function Ordnance() {
       mesh.visible = splash.live;
       if (!splash.live) return;
       const k = 1 - splash.life / Math.max(0.001, splash.max);
-      mesh.position.set(splash.x, splash.y + 0.2, splash.z);
-      mesh.scale.setScalar(1.2 + k * (splash.max > 0.8 ? 14 : 5));
-      material.opacity = (1 - k) * 0.55;
+      const sea = splash.max > 1.8;
+      mesh.position.set(splash.x, 0, splash.z);
+      mesh.scale.setScalar((sea ? 8 : 1.2) + k * (sea ? 42 : splash.max > 0.8 ? 14 : 5));
+      material.uniforms.uTime.value = time;
+      material.uniforms.uOpacity.value = (1 - k) * (sea ? 0.78 : 0.55);
     });
   });
   return (
@@ -663,7 +1017,7 @@ function Ordnance() {
           rotation-x={-Math.PI / 2}
           material={rings[index]}
         >
-          <ringGeometry args={[0.45, 0.7, 20]} />
+          <ringGeometry args={[0.45, 0.7, 64]} />
         </mesh>
       ))}
     </>
@@ -838,8 +1192,11 @@ function RemoteOrdnance() {
 
 function SkyBombs() {
   const refs = useRef<Array<THREE.Group | null>>([]);
+  const heard = useRef(false);
   useFrame(({ camera: view }) => {
     const list = sea.skybombs;
+    if (list.length === 0) heard.current = false;
+    else if (!heard.current && playSkybomb()) heard.current = true;
     let nearest = -1;
     let nearestProgress = 0;
     for (let index = 0; index < refs.current.length; index++) {
@@ -851,7 +1208,7 @@ function SkyBombs() {
       node.position.set(bomb.x, bomb.y, bomb.z);
       const raw = view.position.distanceTo(node.position);
       const dist = Math.max(40, raw);
-      const size = Math.min(3.4, Math.max(1, dist / 300)) * botTune.bomb;
+      const size = Math.min(7, Math.max(1, dist / 220)) * botTune.bomb;
       node.scale.setScalar(size);
       const span = Math.max(40, botTune.height - 6);
       const progress = 1 - Math.min(1, Math.max(0, (bomb.y - 6) / span));
@@ -862,8 +1219,8 @@ function SkyBombs() {
     }
     mixWhistle(nearest < 0 ? null : nearest, nearestProgress, botTune.whistle);
   });
-  const hull = "#141a1f";
-  const plate = "#242c33";
+  const hull = "#f4f7f8";
+  const plate = "#d5dee4";
   return (
     <>
       {[0, 1, 2].map((index) => (
@@ -873,6 +1230,7 @@ function SkyBombs() {
             refs.current[index] = node;
           }}
           visible={false}
+          frustumCulled={false}
         >
           <mesh scale={[1, 1.32, 1]}>
             <sphereGeometry args={[6.4, 22, 16]} />
@@ -928,6 +1286,96 @@ function SkyBombs() {
   );
 }
 
+function kablamMap() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 360;
+  const g = canvas.getContext("2d");
+  if (!g) return new THREE.CanvasTexture(canvas);
+  g.clearRect(0, 0, 640, 360);
+  g.translate(320, 186);
+  g.beginPath();
+  const spikes = 16;
+  for (let i = 0; i < spikes; i++) {
+    const ang = (i / spikes) * Math.PI * 2 - Math.PI / 2;
+    const odd = i % 2 === 0;
+    const x = Math.cos(ang) * (odd ? 250 : 150);
+    const y = Math.sin(ang) * (odd ? 128 : 78);
+    if (i === 0) g.moveTo(x, y);
+    else g.lineTo(x, y);
+  }
+  g.closePath();
+  g.fillStyle = "#ffcf3a";
+  g.fill();
+  g.lineJoin = "round";
+  g.lineWidth = 16;
+  g.strokeStyle = "#16110a";
+  g.stroke();
+  g.font = "900 108px Impact, Arial Black, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.lineWidth = 12;
+  g.strokeStyle = "#16110a";
+  g.strokeText("KABLAM", 0, 2);
+  g.fillStyle = "#fff6df";
+  g.fillText("KABLAM", 0, 2);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function KablamWords() {
+  const map = useMemo(() => kablamMap(), []);
+  const refs = useRef<Array<THREE.Sprite | null>>([]);
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    for (const word of kablams) word.age += dt;
+    for (let index = kablams.length - 1; index >= 0; index--) {
+      const word = kablams[index];
+      if (word && word.age > 1.45) kablams.splice(index, 1);
+    }
+    const size = Math.max(0.2, tune.kablam);
+    for (let index = 0; index < refs.current.length; index++) {
+      const node = refs.current[index];
+      const word = kablams[index];
+      if (!node) continue;
+      node.visible = Boolean(word);
+      if (!word) continue;
+      const t = word.age;
+      const pop = t < 0.12 ? 0.35 + (t / 0.12) * 0.85 : 1 + Math.sin(Math.min(1, (t - 0.12) / 0.22) * Math.PI) * 0.08;
+      const fade = t < 0.5 ? 1 : Math.max(0, 1 - (t - 0.5) / 0.9);
+      node.position.set(word.x, word.y + t * 3.2, word.z);
+      node.scale.set(15.5 * size * pop, 8.7 * size * pop, 1);
+      const material = node.material as THREE.SpriteMaterial;
+      material.opacity = fade;
+    }
+  });
+  return (
+    <>
+      {[0, 1, 2, 3, 4, 5].map((index) => (
+        <sprite
+          key={`kablam-${index}`}
+          ref={(node) => {
+            refs.current[index] = node;
+          }}
+          visible={false}
+          renderOrder={8}
+        >
+          <spriteMaterial
+            map={map}
+            transparent
+            opacity={0}
+            depthWrite={false}
+            fog={false}
+            toneMapped={false}
+          />
+        </sprite>
+      ))}
+    </>
+  );
+}
+
 function MushroomClouds() {
   const refs = useRef<Array<THREE.Group | null>>([]);
   useFrame(({ camera }, delta) => {
@@ -943,7 +1391,7 @@ function MushroomClouds() {
       if (!node) continue;
       node.visible = Boolean(bloom);
       if (!bloom) continue;
-      node.position.set(bloom.x, 0, bloom.z);
+      node.position.set(bloom.x, bloom.y || 0, bloom.z);
       const dist = Math.max(1, camera.position.distanceTo(node.position));
       const size = bloom.scale || 1;
       node.scale.setScalar(Math.min(7, Math.max(1, dist / 260)) * size);
@@ -1018,9 +1466,12 @@ export function Seascape() {
         <Buoy key={`${position[0]}-${position[2]}`} position={position} />
       ))}
       <Flyer />
+      <GhostJet />
+      <JetTrails />
       <Ordnance />
       <SkyBombs />
       <MushroomClouds />
+      <KablamWords />
       <RemoteOrdnance />
     </>
   );

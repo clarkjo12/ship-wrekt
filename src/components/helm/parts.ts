@@ -56,11 +56,11 @@ function bowWedge() {
   return geometry;
 }
 
-function paintDeck(context: CanvasRenderingContext2D, w: number, h: number, hull = "91") {
+export function paintDeck(context: CanvasRenderingContext2D, w: number, h: number, hull = "91") {
   const base = context.createLinearGradient(0, 0, w, h);
-  base.addColorStop(0, "#66737b");
-  base.addColorStop(0.5, "#525f68");
-  base.addColorStop(1, "#414e57");
+  base.addColorStop(0, "#84949e");
+  base.addColorStop(0.5, "#70828c");
+  base.addColorStop(1, "#617480");
   context.fillStyle = base;
   context.fillRect(0, 0, w, h);
 
@@ -373,44 +373,44 @@ function dressCarrier(
   const deckTex = canvasTexture(512, 1024, (context, w, h) => paintDeck(context, w, h, hullNo));
   const sternTex = canvasTexture(512, 256, (context, w, h) => paintStern(context, w, h, name, hullNo));
   const hullMat = shade(new THREE.MeshStandardMaterial({
-    color: "#243038",
-    roughness: 0.52,
-    metalness: 0.34,
-  }));
+    color: "#526270",
+    roughness: 0.5,
+    metalness: 0.28,
+  }), true);
   const deckMat = shade(new THREE.MeshStandardMaterial({
     map: deckTex,
     roughness: 0.94,
     metalness: 0.02,
-  }));
+  }), true);
   const sternMat = shade(new THREE.MeshStandardMaterial({
     map: sternTex,
     roughness: 0.7,
     metalness: 0.12,
-  }));
+  }), true);
   const steelMat = shade(new THREE.MeshStandardMaterial({
-    color: "#3c474f",
-    roughness: 0.42,
-    metalness: 0.42,
-  }));
+    color: "#74838d",
+    roughness: 0.4,
+    metalness: 0.34,
+  }), true);
   const darkMat = shade(new THREE.MeshStandardMaterial({
-    color: "#12171b",
-    roughness: 0.8,
+    color: "#314049",
+    roughness: 0.78,
     metalness: 0.05,
-  }));
+  }), true);
   const stripeMat = shade(new THREE.MeshStandardMaterial({
     color: mark?.stripe ?? "#d7dde4",
     roughness: 0.45,
     metalness: 0.08,
-  }));
+  }), true);
   const jetMat = shade(new THREE.MeshStandardMaterial({
-    color: "#4e5962",
-    roughness: 0.48,
-    metalness: 0.22,
+    color: "#a3b0b8",
+    roughness: 0.42,
+    metalness: 0.18,
   }));
   const canopyMat = shade(new THREE.MeshStandardMaterial({
-    color: "#8eafbc",
-    roughness: 0.18,
-    metalness: 0.55,
+    color: "#c9e0e8",
+    roughness: 0.16,
+    metalness: 0.48,
   }));
   return {
     hull: shell.hull.clone(),
@@ -435,7 +435,10 @@ function dressCarrier(
   };
 }
 
-function shade(material: THREE.MeshStandardMaterial) {
+function shade(material: THREE.MeshStandardMaterial, ship = false) {
+  const tint = ship
+    ? "diffuseColor.rgb *= mix(vec3(0.76, 0.82, 0.90), vec3(0.98, 0.96, 0.94), lift);"
+    : "diffuseColor.rgb *= mix(vec3(0.84, 0.9, 0.96), vec3(1.08, 1.04, 1.0), lift);";
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vShade;")
@@ -444,7 +447,7 @@ function shade(material: THREE.MeshStandardMaterial) {
       .replace("#include <common>", "#include <common>\nvarying vec3 vShade;")
       .replace(
         "#include <color_fragment>",
-        "#include <color_fragment>\nfloat lift = clamp(vShade.y * 0.09 + 0.52, 0.0, 1.0);\ndiffuseColor.rgb *= mix(vec3(0.84, 0.9, 0.96), vec3(1.08, 1.04, 1.0), lift);",
+        `#include <color_fragment>\nfloat lift = clamp(vShade.y * 0.09 + 0.52, 0.0, 1.0);\n${tint}`,
       );
   };
   return material;

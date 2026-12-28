@@ -160,12 +160,7 @@ export function bindInput() {
         event.preventDefault();
         return;
       }
-      if (code === "ArrowLeft") {
-        cycleWatch(-1);
-        event.preventDefault();
-        return;
-      }
-      if (code === "ArrowRight" || code === "Space") {
+      if (code === "ArrowRight" || code === "KeyD") {
         cycleWatch(1);
         event.preventDefault();
         return;
@@ -274,6 +269,12 @@ export function requestReset() {
   resetQueued = true;
 }
 
+let hullThrottle = 0;
+
+export function shipThrottle() {
+  return hullThrottle;
+}
+
 export function readControls() {
   const keys = currentKeys();
   let throttle =
@@ -323,8 +324,11 @@ export function readControls() {
 
   if (!flying && steerOverride !== null) steer = steerOverride;
 
+  const hull = Math.max(-1, Math.min(1, throttle));
+  if (!flying) hullThrottle = hull;
+
   return {
-    throttle: flying ? 0 : Math.max(-1, Math.min(1, throttle)),
+    throttle: flying ? 0 : hull,
     steer: flying ? 0 : Math.max(-1, Math.min(1, steer)),
     planePitch: Math.max(-1, Math.min(1, planePitch)),
     planeYaw: Math.max(-1, Math.min(1, planeYaw)),

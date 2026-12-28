@@ -45,7 +45,7 @@ export function BootCard() {
           </div>
           <div className="name-block">
             <label className="field-label name-label-word" htmlFor="ship-word">
-              Ship name
+              Custom ship name
             </label>
             <span className="name-label-dash" aria-hidden="true">
               -
