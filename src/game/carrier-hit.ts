@@ -21,6 +21,89 @@ const JET_SKIN: ReadonlyArray<readonly [number, number, number]> = [
   [0, 0.12, 0.12],
 ];
 
+type JetPose = {
+  x: number;
+  y: number;
+  z: number;
+  nx: number;
+  ny: number;
+  nz: number;
+  roll: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
+};
+
+function jetBasis(nx: number, ny: number, nz: number, roll: number) {
+  let sx = nz;
+  let sz = -nx;
+  const sl = Math.hypot(sx, sz) || 1;
+  sx /= sl;
+  sz /= sl;
+  const ux = ny * sz;
+  const uy = nz * sx - nx * sz;
+  const uz = -ny * sx;
+  const ul = Math.hypot(ux, uy, uz) || 1;
+  const c = Math.cos(roll);
+  const s = Math.sin(roll);
+  return {
+    rx: sx * c + (ux / ul) * s,
+    ry: (uy / ul) * s,
+    rz: sz * c + (uz / ul) * s,
+    ux: -sx * s + (ux / ul) * c,
+    uy: (uy / ul) * c,
+    uz: -sz * s + (uz / ul) * s,
+  };
+}
+
+function skinAt(pose: JetPose, back: number) {
+  const basis = jetBasis(pose.nx, pose.ny, pose.nz, pose.roll);
+  const px = pose.x - pose.nx * back;
+  const py = pose.y - pose.ny * back;
+  const pz = pose.z - pose.nz * back;
+  return JET_SKIN.map(([lx, ly, lz]) => [
+    px + basis.rx * lx + basis.ux * ly + pose.nx * lz,
+    py + basis.ry * lx + basis.uy * ly + pose.ny * lz,
+    pz + basis.rz * lx + basis.uz * ly + pose.nz * lz,
+  ]);
+}
+
+function nearPoint(pose: JetPose, x: number, y: number, z: number, reach: number) {
+  const reach2 = reach * reach;
+  for (const back of [0, 1.05]) {
+    for (const point of skinAt(pose, back)) {
+      const dx = point[0] - x;
+      const dy = point[1] - y;
+      const dz = point[2] - z;
+      if (dx * dx + dy * dy + dz * dz <= reach2) return true;
+    }
+  }
+  return false;
+}
+
+/** True when the jet body itself, not a wide bubble around it, reaches a point. */
+export function jetReaches(pose: JetPose, x: number, y: number, z: number, reach: number) {
+  if (Math.hypot(pose.x - x, pose.y - y, pose.z - z) > reach + 2.4) return false;
+  return nearPoint(pose, x, y, z, reach);
+}
+
+/** Two jets collide only when their bodies overlap. */
+export function jetsOverlap(a: JetPose, b: JetPose) {
+  if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 4) return false;
+  const gap2 = 0.22 * 0.22;
+  const as = [...skinAt(a, 0), ...skinAt(a, 1.05)];
+  const bs = [...skinAt(b, 0), ...skinAt(b, 1.05)];
+  for (const p of as) {
+    for (const q of bs) {
+      const dx = p[0] - q[0];
+      const dy = p[1] - q[1];
+      const dz = p[2] - q[2];
+      if (dx * dx + dy * dy + dz * dz <= gap2) return true;
+    }
+  }
+  return false;
+}
+
 export function jetTouchesCarrier(
   x: number,
   y: number,
@@ -44,23 +127,7 @@ export function jetTouchesCarrier(
   const dx0 = x - ox;
   const dz0 = z - oz;
   if (dx0 * dx0 + dz0 * dz0 > 50 * 50 || Math.abs(y - oy) > 20) return false;
-  let sx = nz;
-  let sz = -nx;
-  const sl = Math.hypot(sx, sz) || 1;
-  sx /= sl;
-  sz /= sl;
-  const ux = ny * sz;
-  const uy = nz * sx - nx * sz;
-  const uz = -ny * sx;
-  const ul = Math.hypot(ux, uy, uz) || 1;
-  const c = Math.cos(roll);
-  const s = Math.sin(roll);
-  const rxj = sx * c + (ux / ul) * s;
-  const ryj = (uy / ul) * s;
-  const rzj = sz * c + (uz / ul) * s;
-  const uux = -sx * s + (ux / ul) * c;
-  const uuy = (uy / ul) * c;
-  const uuz = -sz * s + (uz / ul) * s;
+  const basis = jetBasis(nx, ny, nz, roll);
   const steps = 4;
   for (let step = 0; step <= steps; step++) {
     const back = (dt * step) / steps;
@@ -68,9 +135,9 @@ export function jetTouchesCarrier(
     const py = y - vy * back;
     const pz = z - vz * back;
     for (const [lx, ly, lz] of JET_SKIN) {
-      const wx = px + rxj * lx + uux * ly + nx * lz;
-      const wy = py + ryj * lx + uuy * ly + ny * lz;
-      const wz = pz + rzj * lx + uuz * ly + nz * lz;
+      const wx = px + basis.rx * lx + basis.ux * ly + nx * lz;
+      const wy = py + basis.ry * lx + basis.uy * ly + ny * lz;
+      const wz = pz + basis.rz * lx + basis.uz * ly + nz * lz;
       const dx = wx - ox;
       const dz = wz - oz;
       const beam = dx * rx + dz * rz;

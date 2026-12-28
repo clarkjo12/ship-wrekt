@@ -454,4 +454,4 @@ function shade(material: THREE.MeshStandardMaterial, ship = false) {
 }
 
 /** Local boxes: beam, height, length. Matched to the mesh, including the thin mast. */
-export { CARRIER_BOXES, jetTouchesCarrier } from "@/game/carrier-hit";
+export { CARRIER_BOXES, jetReaches, jetTouchesCarrier, jetsOverlap } from "@/game/carrier-hit";

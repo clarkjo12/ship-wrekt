@@ -67,24 +67,28 @@ export function fadeNight(node: THREE.Object3D, time: number, gain = 1, pulse = 
   });
 }
 
+const lampWorld = new THREE.Vector3();
+
 export function Lamp({
   position,
   color,
   size = 0.037,
+  far = false,
 }: {
   position: readonly [number, number, number];
   color: string;
   size?: number;
+  far?: boolean;
 }) {
   return (
     <group position={position}>
       <mesh userData={{ glow: 1 }}>
         <sphereGeometry args={[size, 8, 8]} />
-        <meshBasicMaterial color={lift(color)} transparent opacity={0} toneMapped={false} />
+        <meshBasicMaterial color={lift(color)} transparent opacity={0} fog={!far} toneMapped={false} />
       </mesh>
-      <mesh userData={{ glow: 0.462 }}>
-        <sphereGeometry args={[size * 2.1, 8, 8]} />
-        <meshBasicMaterial color={lift(color)} transparent opacity={0} depthWrite={false} toneMapped={false} />
+      <mesh userData={{ glow: far ? 0.42 : 0.462 }}>
+        <sphereGeometry args={[size * (far ? 3.1 : 2.1), 8, 8]} />
+        <meshBasicMaterial color={lift(color)} transparent opacity={0} depthWrite={false} fog={!far} toneMapped={false} />
       </mesh>
     </group>
   );
@@ -114,15 +118,21 @@ function useNightFade(ref: RefObject<THREE.Group | null>, gain = () => 1) {
   });
 }
 
-function NavLights() {
+function NavLights({ far = false }: { far?: boolean }) {
   const ref = useRef<THREE.Group>(null);
   useNightFade(ref, () => glow.jet);
+  useFrame(({ camera }) => {
+    const node = ref.current;
+    if (!node || !far) return;
+    const dist = camera.position.distanceTo(node.getWorldPosition(lampWorld));
+    node.scale.setScalar(THREE.MathUtils.clamp(dist / 140, 1, 2.2));
+  });
   return (
     <group ref={ref} visible={false}>
-      <Lamp position={[-0.72, 0.34, 0.5]} color="#ff2a2a" />
-      <Lamp position={[0.72, 0.34, 0.5]} color="#2ee06a" />
-      <Lamp position={[0, 0.28, 1.08]} color="#fff4d2" size={0.024} />
-      <Lamp position={[0, 0.32, -1.08]} color="#f4f7fb" size={0.029} />
+      <Lamp far position={[-0.72, 0.34, 0.5]} color="#ff2a2a" />
+      <Lamp far position={[0.72, 0.34, 0.5]} color="#2ee06a" />
+      <Lamp far position={[0, 0.28, 1.08]} color="#fff4d2" size={0.024} />
+      <Lamp far position={[0, 0.32, -1.08]} color="#f4f7fb" size={0.029} />
     </group>
   );
 }
@@ -230,7 +240,7 @@ export function TowerLights() {
   );
 }
 
-export function Phantom() {
+export function Phantom({ far = false }: { far?: boolean }) {
   const gltf = useGLTF(URL);
   const object = useMemo(() => {
     if (!template) template = prepare(gltf.scene);
@@ -239,7 +249,7 @@ export function Phantom() {
   return (
     <group>
       <primitive object={object} />
-      <NavLights />
+      <NavLights far={far} />
     </group>
   );
 }

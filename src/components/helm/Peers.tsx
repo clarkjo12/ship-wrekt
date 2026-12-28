@@ -5,8 +5,9 @@ import { sea } from "@/game/sea";
 import { boot } from "@/game/boot";
 import { shot, fallsProgress } from "@/game/sim";
 import { peers, sorties, stepPeers } from "@/game/peers";
+import { jetAnchors } from "@/game/jet-rig";
 import { surfacePose } from "@/game/waves";
-import { buildCarrier } from "@/components/helm/parts";
+import { buildCarrier, paintDeck } from "@/components/helm/parts";
 import { DeckJets, Phantom, RunwayLights, TowerLights } from "@/components/helm/phantom";
 import { HullFire } from "@/components/helm/Stage";
 
@@ -30,6 +31,14 @@ function repaintTag(tag: THREE.Sprite, name: string, ratio: number) {
   if (!canvas || !context) return;
   paintNameCard(context, canvas.width, canvas.height, name, ratio, "rgba(7, 12, 16, 0.78)", "#e7eef2");
   if (tag.material.map) tag.material.map.needsUpdate = true;
+}
+
+function repaintDeck(material: THREE.MeshStandardMaterial, hull: string) {
+  const canvas = material.map?.image as HTMLCanvasElement | undefined;
+  const context = canvas?.getContext("2d");
+  if (!canvas || !context) return;
+  paintDeck(context, canvas.width, canvas.height, hull);
+  if (material.map) material.map.needsUpdate = true;
 }
 
 function repaintStern(material: THREE.MeshStandardMaterial, name: string, hull: string) {
@@ -242,11 +251,12 @@ function EnemyJets() {
           key={sortie.id}
           ref={(node) => {
             groups.current[index] = node;
+            jetAnchors[index] = node;
           }}
           visible={false}
         >
           <Suspense fallback={null}>
-            <Phantom />
+            <Phantom far />
           </Suspense>
         </group>
       ))}
@@ -296,6 +306,10 @@ function PeerHull({
     if (mat.sternMat.userData.stern !== sternKey) {
       mat.sternMat.userData.stern = sternKey;
       repaintStern(mat.sternMat, peer.name.toUpperCase(), peer.hull);
+    }
+    if (mat.deckMat.userData.deck !== peer.hull) {
+      mat.deckMat.userData.deck = peer.hull;
+      repaintDeck(mat.deckMat, peer.hull);
     }
     node.visible = !peer.dormant && (peer.fromServer || !sea.on);
     const time = state.clock.elapsedTime;

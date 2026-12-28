@@ -90,6 +90,16 @@ function socketUrl() {
   return `${proto}//${location.host}/sea`;
 }
 
+function hullFromName(name: string) {
+  const cut = String(name).lastIndexOf("-");
+  if (cut < 0) return "";
+  return String(name)
+    .slice(cut + 1)
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 3);
+}
+
 function showShips(list: SeaShip[]) {
   const others = list.filter((item) => item.id !== sea.id);
   const used = new Set<number>();
@@ -108,6 +118,8 @@ function showShips(list: SeaShip[]) {
     }
     peer.humanId = item.id;
     peer.name = item.name;
+    const code = hullFromName(item.name);
+    if (code) peer.hull = code;
     peer.maxHp = 540;
     peer.kills = item.kills ?? 0;
     peer.score = item.score ?? 0;
@@ -565,6 +577,7 @@ function sendInput(ws: WebSocket, forced = false) {
   const parked = forced || document.hidden;
   const controls = parked ? null : readControls();
   const flying = shot.active;
+  const sealed = ship.enter > 0.04 && !flying;
   const drop = takeChuteDrop();
   const heal = healQueue.shift();
   const plane = flying
@@ -578,8 +591,8 @@ function sendInput(ws: WebSocket, forced = false) {
         vx: shot.vx,
         vy: shot.vy,
         vz: shot.vz,
-        gun: controls?.gunHeld ?? false,
-        bomb: controls?.bombHeld ?? false,
+        gun: !sealed && (controls?.gunHeld ?? false),
+        bomb: !sealed && (controls?.bombHeld ?? false),
       }
     : ghost.live
       ? {
@@ -602,9 +615,9 @@ function sendInput(ws: WebSocket, forced = false) {
       t: "in",
       throttle: controls?.throttle ?? 0,
       steer: controls?.steer ?? 0,
-      boost: controls?.boostHeld ?? false,
-      mine: controls?.bombHeld ?? false,
-      torpedo: controls?.torpedoHeld ?? false,
+      boost: !sealed && (controls?.boostHeld ?? false),
+      mine: !sealed && (controls?.bombHeld ?? false),
+      torpedo: !sealed && (controls?.torpedoHeld ?? false),
       crashRounds: tune.crashRounds,
       chuteFall: tune.chuteFall,
       torpedoDamage: tune.torpedoDamage,

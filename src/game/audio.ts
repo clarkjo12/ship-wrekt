@@ -385,6 +385,33 @@ export function mixTorpedoAlarm(active: boolean, time: number) {
 
 let alarmAt = 0;
 
+/** Two quick rising whoops. Played once, three seconds before the jet timer ends. */
+export function playFlightWarn() {
+  if (!ctx) return;
+  const now = ctx.currentTime;
+  const woop = (at: number) => {
+    const osc = ctx!.createOscillator();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(420, at);
+    osc.frequency.exponentialRampToValueAtTime(880, at + 0.18);
+    const filter = ctx!.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(980, at);
+    filter.frequency.exponentialRampToValueAtTime(1700, at + 0.18);
+    const gain = ctx!.createGain();
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.06, at + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx!.destination);
+    osc.start(at);
+    osc.stop(at + 0.24);
+  };
+  woop(now);
+  woop(now + 0.3);
+}
+
 export function playTorpedo() {
   if (!ctx) return;
   const osc = ctx.createOscillator();
@@ -415,30 +442,6 @@ export function playMine() {
   gain.connect(ctx.destination);
   osc.start(now);
   osc.stop(now + 0.2);
-}
-
-export function playSkybomb() {
-  startEngine();
-  if (!ctx) return false;
-  const now = ctx.currentTime;
-  const osc = ctx.createOscillator();
-  osc.type = "sawtooth";
-  osc.frequency.setValueAtTime(980, now);
-  osc.frequency.exponentialRampToValueAtTime(180, now + 1.35);
-  const filter = ctx.createBiquadFilter();
-  filter.type = "lowpass";
-  filter.frequency.setValueAtTime(2400, now);
-  filter.frequency.exponentialRampToValueAtTime(420, now + 1.35);
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.exponentialRampToValueAtTime(0.16, now + 0.08);
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.45);
-  osc.connect(filter);
-  filter.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + 1.5);
-  return true;
 }
 
 export function playBomb(peak = 0.07) {

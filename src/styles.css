@@ -2,6 +2,7 @@
 @import "@fontsource/barlow/latin-400.css";
 @import "@fontsource/barlow/latin-500.css";
 @import "@fontsource/barlow/latin-600.css";
+@import "@fontsource/barlow/latin-700.css";
 @import "@fontsource/barlow-condensed/latin-600.css";
 
 @theme {
@@ -328,7 +329,7 @@
   left: 50%;
   bottom: 50%;
   width: min(320px, 86vw);
-  padding: 12px 14px 12px;
+  padding: 16px 16px 14px;
   border-radius: 8px;
   background: #12181d;
   color: #f4f7fb;
@@ -339,20 +340,20 @@
   line-height: 1.35;
   text-align: center;
   text-transform: none;
-  border: 1px solid rgba(232, 236, 240, 0.42);
+  border: 3px solid rgba(232, 236, 240, 0.72);
   box-shadow: 0 10px 24px rgb(0 0 0 / 45%);
 }
 
 .hull-info-shot {
   display: block;
-  width: 86%;
+  width: 100%;
   height: auto;
-  margin: 0 auto;
+  margin: 0 0 12px;
   border-radius: 4px;
 }
 
 .hull-info-copy {
-  margin: 16px 0 8px;
+  margin: 0 0 8px;
   text-align: center;
 }
 
@@ -642,6 +643,7 @@ a.btn {
   position: absolute;
   top: 16px;
   right: 16px;
+  z-index: 9;
   width: min(15rem, calc(100% - 32px));
   margin: 0;
   padding: 10px 12px;
@@ -654,6 +656,7 @@ a.btn {
   backdrop-filter: blur(18px) saturate(125%);
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
+  overflow: clip;
 }
 
 .board ul {
@@ -663,9 +666,16 @@ a.btn {
   margin: 6px 0 0;
   padding: 0;
   list-style: none;
+  overflow: clip;
+}
+
+.board ul:has(li) {
+  min-height: calc(3 * 3.35rem + 12px);
 }
 
 .board li {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: 1fr auto;
   gap: 6px 8px;
@@ -682,6 +692,13 @@ a.btn {
   color: var(--color-accent);
   border-color: rgb(236 244 248 / 92%);
   box-shadow: 0 0 0 1px rgb(236 244 248 / 42%);
+}
+
+.board-sunk,
+.board-sinking {
+  color: #7f9098;
+  transform-origin: right center;
+  pointer-events: none;
 }
 
 .board-name {
@@ -938,6 +955,50 @@ button.jet-timer {
   stroke: none;
 }
 
+.side-dock.is-waiting .is-down .jet-timer-ring,
+.side-dock.is-waiting .is-down .torpedo-timer-ring,
+.side-dock.is-waiting .is-down .mine-pad-ring,
+.side-dock.is-waiting .is-down .boost-pad-ring,
+.side-dock.is-waiting .is-down .aa-pad-ring,
+.side-dock.is-waiting button:active .jet-timer-ring,
+.side-dock.is-waiting button:active .torpedo-timer-ring,
+.side-dock.is-waiting button:active .mine-pad-ring,
+.side-dock.is-waiting button:active .boost-pad-ring,
+.side-dock.is-waiting button:active .aa-pad-ring {
+  filter: grayscale(0.62) brightness(0.76);
+}
+
+.side-dock.is-waiting .is-down .jet-timer-mark,
+.side-dock.is-waiting .is-down .torpedo-timer-mark,
+.side-dock.is-waiting .is-down .mine-pad-mark,
+.side-dock.is-waiting .is-down .boost-pad-mark,
+.side-dock.is-waiting .is-down .aa-pad-mark,
+.side-dock.is-waiting .is-down .gun-mark,
+.side-dock.is-waiting button:active .jet-timer-mark,
+.side-dock.is-waiting button:active .torpedo-timer-mark,
+.side-dock.is-waiting button:active .mine-pad-mark,
+.side-dock.is-waiting button:active .boost-pad-mark,
+.side-dock.is-waiting button:active .aa-pad-mark,
+.side-dock.is-waiting button:active .gun-mark {
+  opacity: 0.55;
+  filter: grayscale(0.45);
+}
+
+.gun-pad.is-down .torpedo-timer-ring,
+.gun-pad:active .torpedo-timer-ring,
+.aa-pad.is-down .aa-pad-ring,
+.aa-pad:active .aa-pad-ring {
+  filter: grayscale(0.62) brightness(0.76);
+}
+
+.gun-pad.is-down .gun-mark,
+.gun-pad:active .gun-mark,
+.aa-pad.is-down .aa-pad-mark,
+.aa-pad:active .aa-pad-mark {
+  opacity: 0.55;
+  filter: grayscale(0.45);
+}
+
 .aa-pad {
   padding: 0;
   border: 0;
@@ -1078,6 +1139,7 @@ button.jet-timer {
   height: 132px;
   border-radius: 50%;
   transform: none;
+  transform-origin: center center;
   border: 1px solid color-mix(in oklab, #d7e6ee 35%, transparent);
   background: color-mix(in oklab, #07141c 42%, transparent);
   box-shadow: inset 0 0 0 10px color-mix(in oklab, #07141c 28%, transparent);
@@ -1189,6 +1251,10 @@ button.jet-timer {
   .board ul {
     gap: 4px;
     margin-top: 4px;
+  }
+
+  .board ul:has(li) {
+    min-height: calc(3 * 2.45rem + 8px);
   }
 
   .board li {
@@ -1454,9 +1520,14 @@ button.jet-timer {
 }
 
 .debug-reset {
+  margin-top: 8px;
   width: 100%;
   min-height: 32px;
   pointer-events: auto;
+}
+
+.debug-reset:disabled {
+  opacity: 0.38;
 }
 
 .sink-card {
@@ -1495,9 +1566,12 @@ button.jet-timer {
   position: absolute;
   left: 16px;
   bottom: calc(164px + env(safe-area-inset-bottom));
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 8px;
-  width: min(260px, calc(100% - 32px));
+  width: max-content;
+  max-width: min(960px, calc(100vw - 32px));
   pointer-events: none;
   z-index: 6;
 }
@@ -1505,12 +1579,18 @@ button.jet-timer {
 .kill-note {
   margin: 0;
   padding: 10px 14px;
+  width: fit-content;
+  max-width: 100%;
   border-radius: 8px;
   background: color-mix(in oklab, var(--color-bg) 82%, transparent);
   color: var(--color-fg);
-  text-align: center;
+  text-align: left;
   font-size: 0.875rem;
-  white-space: pre-line;
+  white-space: nowrap;
+}
+
+.kill-note strong {
+  font-weight: 700;
 }
 
 .touch-bar {

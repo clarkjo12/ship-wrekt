@@ -3,9 +3,9 @@ import { Compass } from "lucide-react";
 import { startEngine } from "@/game/audio";
 import { skyHold } from "@/game/sky";
 import { glow } from "@/game/glow";
-import { acknowledgeHeld, bindInput, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
+import { acknowledgeHeld, bindInput, botsOpen, debugOpen, focusHelm, inputAxes, lightsOpen, readControls, requestLaunch, requestReset, statsOpen, stick, touch } from "@/game/input";
 import { installCrashLog, perf, perfLines } from "@/game/perf";
-import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, botTune, fallsProgress, killNotes, planeNotes, requestAtom, resetRun, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
+import { AA_RANGE, LAUNCH_COOLDOWN, MINE_RELOAD, TORPEDO_RELOAD, adoptPlayerSign, botTune, boardTune, fallsProgress, killNotes, planeNotes, requestAtom, resetRun, resetTune, rollCallsign, run, savePlayerName, saveTune, ship, shot, tune, tuneDefaults, wreck, WORLD_R } from "@/game/sim";
 import { connectSea, deploySea, sea } from "@/game/sea";
 import { bootPercent } from "@/game/boot";
 import { Online } from "@/components/Online";
@@ -44,6 +44,13 @@ function sayYou(line: string) {
 
 function youName(name: string) {
   return name === ship.name ? "You" : name;
+}
+
+function boldNames(line: string) {
+  const parts = line.split(/([A-Za-z]+-\d+|You|Your)/g);
+  return parts.map((part, index) =>
+    /^(?:[A-Za-z]+-\d+|You|Your)$/.test(part) ? <strong key={index}>{part}</strong> : part,
+  );
 }
 
 type Snap = {
@@ -467,9 +474,45 @@ function BotMenu() {
           />
         </label>
       ))}
-      <button type="button" className="btn btn-ghost debug-reset" onClick={() => requestAtom()}>
+      <button
+        type="button"
+        className="btn btn-ghost debug-reset"
+        disabled={(() => {
+          const ready = sea.ships.filter(
+            (item) => item.bot && item.hp > 0 && !item.clearing && fallsProgress(item.x, item.z) >= 0.5,
+          );
+          return ready.length === 0;
+        })()}
+        onClick={() => requestAtom()}
+      >
         Drop atom bomb
       </button>
+      <p className="debug-title debug-split">Out on sea</p>
+      {(
+        [
+          { label: "Row shake", key: "shake", min: 0.1, max: 1.2, step: 0.02, text: (value: number) => `${value.toFixed(2)}s` },
+          { label: "Sink pace", key: "sink", min: 0.35, max: 1.8, step: 0.02, text: (value: number) => `${value.toFixed(2)}×` },
+          { label: "Falls cue", key: "falls", min: 0.32, max: 0.72, step: 0.01, text: (value: number) => value.toFixed(2) },
+          { label: "Row slide", key: "slide", min: 0.15, max: 1.2, step: 0.02, text: (value: number) => `${value.toFixed(2)}s` },
+          { label: "Row tip", key: "tip", min: 6, max: 42, step: 1, text: (value: number) => `${Math.round(value)}°` },
+        ] as const
+      ).map((row) => (
+        <label key={row.key} className="debug-row">
+          <span>{row.label}</span>
+          <span>{row.text(boardTune[row.key])}</span>
+          <input
+            type="range"
+            min={row.min}
+            max={row.max}
+            step={row.step}
+            value={boardTune[row.key]}
+            onInput={(event) => {
+              boardTune[row.key] = Number(event.currentTarget.value);
+              bump((n) => n + 1);
+            }}
+          />
+        </label>
+      ))}
     </aside>
   );
 }
@@ -540,7 +583,19 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   const [snap, setSnap] = useState<Snap>(() => readSnap());
   const autoName = useRef(true);
   const nameLocked = useRef(false);
-  const lastDead = useRef<{ id: string; name: string; score: number; born: number } | null>(null);
+  const boardList = useRef<HTMLUListElement>(null);
+  const boardSpots = useRef(new Map<string, number>());
+  const knownBoard = useRef(new Map<string, { name: string; score: number; born: number }>());
+  const farewell = useRef(new Map<string, { id: string; name: string; score: number; born: number; at: number }>());
+  const boardSeeded = useRef(false);
+  const boardArm = useRef(0);
+  const shownIds = useRef(new Set<string>());
+  const bumpBoard = useRef(() => {});
+  const [boardTick, setBoardTick] = useState(0);
+  bumpBoard.current = () => setBoardTick((n) => n + 1);
+  const gunPad = useRef<HTMLButtonElement>(null);
+  const aaPad = useRef<HTMLButtonElement>(null);
+  const dock = useRef<HTMLDivElement>(null);
   const wordRef = useRef(word);
   const codeRef = useRef(code);
   wordRef.current = word;
@@ -559,6 +614,40 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
   onReadyRef.current = onReady;
 
   useEffect(() => bindInput(), []);
+
+  useEffect(() => {
+    let frame = 0;
+    const tick = () => {
+      const controls = readControls();
+      const waiting = ship.enter > 0.04 && !shot.active;
+      dock.current?.classList.toggle("is-waiting", waiting);
+      const press = (label: string, on: boolean) => {
+        dock.current?.querySelector(`[aria-label="${label}"]`)?.classList.toggle("is-down", on);
+      };
+      if (waiting) {
+        press("Launch", controls.launchHeld);
+        press("Gun", controls.gunHeld);
+        press("Anti-air", controls.gunHeld);
+        press("Brake", controls.brakeHeld);
+        press("Torpedo", controls.torpedoHeld);
+        press("Mine", controls.bombHeld);
+        press("Bomb", controls.bombHeld);
+        press("Boost", controls.boostHeld);
+      } else {
+        press("Launch", false);
+        press("Brake", false);
+        press("Torpedo", false);
+        press("Mine", false);
+        press("Bomb", false);
+        press("Boost", false);
+        gunPad.current?.classList.toggle("is-down", controls.gunHeld);
+        aaPad.current?.classList.toggle("is-down", controls.gunHeld);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     if (!lookQueue && !lookFit) return;
@@ -589,6 +678,10 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
 
   useEffect(() => {
     const again = () => {
+      run.falling = false;
+      run.over = false;
+      run.fallAge = 0;
+      wreck.sinking = false;
       ship.started = false;
       setStarted(false);
       setOnBoard(false);
@@ -785,11 +878,19 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
 
   useEffect(() => {
     if (started) return;
+    let spaceDown = false;
     const onKey = (event: KeyboardEvent) => {
       if (ship.started || nameLocked.current) return;
       const space = event.key === " " || event.code === "Space";
       if (space) {
-        if (event.type !== "keyup" || event.repeat) return;
+        if (event.repeat) return;
+        if (event.type === "keydown") {
+          spaceDown = true;
+          event.preventDefault();
+          return;
+        }
+        if (event.type !== "keyup" || !spaceDown) return;
+        spaceDown = false;
         event.preventDefault();
         begin();
         return;
@@ -808,40 +909,42 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
 
   const youOn = started && snap.hp > 0 && (onBoard || snap.seat === "play");
   const meShip = sea.ships.find((item) => item.id === sea.id);
-  const meWaiting = Boolean(meShip && meShip.hp > 0 && fallsProgress(meShip.x, meShip.z) < 0.5);
+  const youDown = started && (run.falling || run.over || snap.hp <= 0);
+  const deckReady = (item: { x: number; z: number }) => fallsProgress(item.x, item.z) >= boardTune.falls;
+  const meWaiting = Boolean(meShip && meShip.hp > 0 && !deckReady(meShip));
   const incomingIds = new Set(
-    sea.ships.filter((item) => item.hp > 0 && !item.clearing && fallsProgress(item.x, item.z) < 0.5).map((item) => item.id),
+    sea.ships.filter((item) => item.hp > 0 && !item.clearing && !deckReady(item)).map((item) => item.id),
   );
-  const deadShips = sea.ships.filter((item) => item.hp <= 0);
-  if (deadShips.length > 0) {
-    const wreck = deadShips[0];
-    lastDead.current = {
-      id: `sunk-${wreck.id}`,
-      name: wreck.name,
-      score: wreck.id === sea.id ? snap.killCount : wreck.kills ?? 0,
-      born: wreck.born ?? 0,
+  const youId = sea.id || "you";
+  type BoardRow = {
+    id: string;
+    name: string;
+    score: number;
+    hull: number;
+    born: number;
+    you: boolean;
+    sunk: boolean;
+    incoming: boolean;
+  };
+  const alive = new Map<string, { name: string; score: number; born: number }>();
+  const pool: BoardRow[] = [];
+  if (youOn && !youDown) {
+    const row: BoardRow = {
+      id: youId,
+      name: snap.name,
+      score: snap.killCount,
+      hull: snap.hp / Math.max(1, snap.maxHp),
+      born: meShip?.born ?? 1e9,
+      you: true,
+      sunk: false,
+      incoming: meWaiting,
     };
+    pool.push(row);
+    alive.set(row.id, { name: row.name, score: row.score, born: row.born });
   }
-  if (incomingIds.size === 0 && deadShips.length === 0) lastDead.current = null;
-  const showYou = youOn && !meWaiting;
-  const living = snap.others.filter((peer) => peer.hp > 0);
-  const leaving = living.filter((peer) => peer.clearing || peer.id === heldOut);
-  const staying = living.filter((peer) => !peer.clearing && peer.id !== heldOut && !incomingIds.has(peer.id));
-  const boardRows = [
-    ...(showYou
-      ? [
-          {
-            id: "you",
-            name: snap.name,
-            score: snap.killCount,
-            hull: snap.hp / Math.max(1, snap.maxHp),
-            born: meShip?.born ?? 1e9,
-            you: true,
-            sunk: false,
-          },
-        ]
-      : []),
-    ...staying.map((peer) => ({
+  for (const peer of snap.others) {
+    if (peer.hp <= 0) continue;
+    const row: BoardRow = {
       id: peer.id,
       name: peer.name,
       score: peer.kills,
@@ -849,50 +952,216 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
       born: peer.born || 1e9,
       you: false,
       sunk: false,
+      incoming: incomingIds.has(peer.id),
+    };
+    pool.push(row);
+    alive.set(row.id, { name: row.name, score: row.score, born: row.born });
+  }
+  if (!started || !sea.on) {
+    knownBoard.current.clear();
+    farewell.current.clear();
+    shownIds.current.clear();
+    boardSeeded.current = false;
+  } else if (!boardSeeded.current) {
+    const meHere = alive.has(youId);
+    if (meHere && sea.ships.length > 0) {
+      knownBoard.current = alive;
+      boardSeeded.current = true;
+      boardArm.current = performance.now() + 1600;
+    }
+  } else {
+    for (const id of [...farewell.current.keys()]) {
+      if (alive.has(id)) farewell.current.delete(id);
+    }
+    if (performance.now() >= boardArm.current) {
+      for (const [id, info] of knownBoard.current) {
+        if (!alive.has(id) && !farewell.current.has(id)) {
+          farewell.current.set(id, { id, ...info, at: performance.now() });
+        }
+      }
+    }
+    const listed = new Set(shownIds.current);
+    knownBoard.current = alive;
+    const pending = [...farewell.current.values()];
+    const arriving = pool.filter((row) => !row.incoming && !listed.has(row.id));
+    while (arriving.length > 0 && pending.length > 0) {
+      const drop = pending.shift();
+      if (!drop) break;
+      farewell.current.delete(drop.id);
+      arriving.shift();
+    }
+    const cap = (8.6 + Math.max(12, Math.min(180, tune.enterHold)) / (14.4 * 0.78) + 4) * 1000;
+    const now = performance.now();
+    for (const ex of [...farewell.current.values()]) {
+      if (now - ex.at > cap) farewell.current.delete(ex.id);
+    }
+  }
+  const exits = [...farewell.current.values()];
+  pool.sort((a, b) => b.score - a.score || a.born - b.born);
+  const steady = pool.filter((row) => !row.incoming && row.id !== heldOut);
+  const later = pool.filter((row) => row.id === heldOut && !row.incoming);
+  const livingRows = [...steady, ...later].slice(0, Math.max(0, 3 - exits.length));
+  let boardRows: BoardRow[] = [
+    ...livingRows,
+    ...exits.map((ex) => ({
+      id: ex.id,
+      name: ex.name,
+      score: ex.score,
+      hull: 0,
+      born: ex.born,
+      you: false,
+      sunk: true,
+      incoming: false,
     })),
   ];
-  if ((incomingIds.size > 0 || deadShips.length > 0) && lastDead.current && boardRows.length < 3) {
-    const held = lastDead.current;
-    if (!boardRows.some((row) => row.name === held.name)) {
-      boardRows.push({
-        id: held.id,
-        name: held.name,
-        score: held.score,
-        hull: 0,
-        born: held.born,
-        you: false,
-        sunk: true,
-      });
-    }
-  }
-  if (boardRows.length < 3) {
-    for (const peer of leaving) {
-      if (boardRows.length >= 3) break;
-      boardRows.push({
-        id: peer.id,
-        name: peer.name,
-        score: peer.kills,
-        hull: peer.hp / Math.max(1, peer.maxHp),
-        born: peer.born || 1e9,
-        you: false,
-        sunk: false,
-      });
-    }
-  }
   if (boardRows.length === 0 && (lookQueue || lookFit)) {
-    for (const peer of lookShips) {
-      boardRows.push({
-        id: peer.id,
-        name: peer.name,
-        score: 0,
-        hull: peer.hull,
-        born: 1e9,
-        you: false,
-        sunk: false,
-      });
-    }
+    boardRows = lookShips.map((peer) => ({
+      id: peer.id,
+      name: peer.name,
+      score: 0,
+      hull: peer.hull,
+      born: 1e9,
+      you: false,
+      sunk: false,
+      incoming: false,
+    }));
   }
-  boardRows.splice(3);
+  boardRows.sort((a, b) => {
+    if (a.sunk !== b.sunk) return a.sunk ? 1 : -1;
+    return b.score - a.score || a.born - b.born;
+  });
+  const sunkRows = boardRows.filter((row) => row.sunk);
+  boardRows = [...boardRows.filter((row) => !row.sunk).slice(0, 3), ...sunkRows];
+  for (const id of farewell.current.keys()) {
+    if (!boardRows.some((row) => row.sunk && row.id === id)) farewell.current.delete(id);
+  }
+  if (started && sea.on) {
+    shownIds.current = new Set(boardRows.filter((row) => !row.sunk).map((row) => row.id));
+  }
+  void boardTick;
+
+  useLayoutEffect(() => {
+    const list = boardList.current;
+    if (!list) {
+      boardSpots.current.clear();
+      return;
+    }
+    const had = boardSpots.current.size > 0;
+    const items = [...list.querySelectorAll<HTMLLIElement>("[data-row]")];
+    const seen = new Set<string>();
+    for (const item of items) {
+      const id = item.dataset.row || "";
+      seen.add(id);
+      const next = item.offsetTop;
+      const prev = boardSpots.current.get(id);
+      boardSpots.current.set(id, next);
+      if (item.dataset.sink === "1") {
+        if (item.dataset.sinkPlay === "1" || item.dataset.sinkPlay === "live") continue;
+        item.dataset.sinkPlay = "1";
+        const arm = () => {
+          item.dataset.sinkPlay = "live";
+        };
+        const dy = prev == null ? 0 : prev - next;
+        if (Math.abs(dy) >= 2) {
+          item.getAnimations().forEach((clip) => clip.cancel());
+          const hop = dy > 0;
+          item.style.zIndex = hop ? "3" : "1";
+          const hopClip = item.animate(
+            [
+              { transform: `translate(0px, ${dy}px)` },
+              {
+                transform: hop ? `translate(-16px, ${dy * 0.42}px)` : `translate(8px, ${dy * 0.58}px)`,
+                offset: 0.46,
+              },
+              { transform: "translate(0px, 0px)" },
+            ],
+            { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          );
+          hopClip.onfinish = () => {
+            item.style.zIndex = "";
+            arm();
+          };
+        } else arm();
+        continue;
+      }
+      if (prev == null) {
+        if (had) {
+          item.animate(
+            [{ transform: "translateX(118%)" }, { transform: "translateX(0px)" }],
+            { duration: Math.max(0.15, boardTune.slide) * 1000, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+          );
+        }
+        continue;
+      }
+      const dy = prev - next;
+      if (Math.abs(dy) < 2) continue;
+      item.getAnimations().forEach((clip) => clip.cancel());
+      const hop = dy > 0;
+      item.style.zIndex = hop ? "3" : "1";
+      const clip = item.animate(
+        [
+          { transform: `translate(0px, ${dy}px)` },
+          {
+            transform: hop ? `translate(-16px, ${dy * 0.42}px)` : `translate(8px, ${dy * 0.58}px)`,
+            offset: 0.46,
+          },
+          { transform: "translate(0px, 0px)" },
+        ],
+        { duration: 520, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+      clip.onfinish = () => {
+        item.style.zIndex = "";
+      };
+    }
+    for (const id of boardSpots.current.keys()) if (!seen.has(id)) boardSpots.current.delete(id);
+  });
+
+  useEffect(() => {
+    let frame = 0;
+    const paint = () => {
+      const list = boardList.current;
+      if (list) {
+        const cue = boardTune.falls;
+        const outside = Math.max(12, Math.min(180, tune.enterHold));
+        const start = (15 - outside) / 30;
+        const span = Math.max(0.08, cue - start);
+        let fp = start;
+        let born = -1;
+        for (const ship of sea.ships) {
+          if (ship.hp <= 0 || ship.clearing) continue;
+          const here = fallsProgress(ship.x, ship.z);
+          if (here >= cue) continue;
+          const age = ship.born || 0;
+          if (age >= born) {
+            born = age;
+            fp = here;
+          }
+        }
+        const approach = Math.max(0, Math.min(1, (fp - start) / span));
+        const paced = Math.min(1, approach * Math.max(0.2, boardTune.sink));
+        const tip = Math.max(6, boardTune.tip);
+        const now = performance.now();
+        for (const item of list.querySelectorAll<HTMLLIElement>("[data-sink='1']")) {
+          if (item.dataset.sinkPlay !== "live") continue;
+          const note = farewell.current.get(item.dataset.row || "");
+          const age = note ? (now - note.at) / 1000 : 0;
+          const shake = Math.max(0.1, boardTune.shake);
+          let x = 0;
+          let rot = -tip * paced;
+          if (age < shake) {
+            const wobble = Math.sin((age / shake) * Math.PI * 3);
+            x = wobble * 3.5;
+            rot += wobble * -1.4;
+          }
+          item.style.transformOrigin = "right center";
+          item.style.transform = `translate(${x.toFixed(2)}px, ${(paced * 6).toFixed(2)}px) rotate(${rot.toFixed(2)}deg)`;
+        }
+      }
+      frame = requestAnimationFrame(paint);
+    };
+    frame = requestAnimationFrame(paint);
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   return (
     <div className="overlay">
@@ -910,17 +1179,19 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
           {stats ? <StatsMenu /> : null}
         </div>
       )}
-      {!snap.over ? (
-        <aside className="board" style={!started ? { zIndex: 9 } : undefined} aria-label="Out on sea">
+      <aside className="board" aria-label="Out on sea">
           <p className="kicker board-kicker">
             <span>Out on sea</span>
             <span>Score</span>
           </p>
-          <ul>
-            {boardRows
-              .sort((a, b) => b.score - a.score || a.born - b.born)
-              .map((row) => (
-                <li key={row.id} className={row.you ? "board-you" : undefined}>
+          <ul ref={boardList}>
+            {boardRows.map((row) => (
+                <li
+                  key={row.id}
+                  data-row={row.id}
+                  data-sink={row.sunk ? "1" : undefined}
+                  className={row.you ? "board-you" : row.sunk ? "board-sinking" : undefined}
+                >
                   <span className="board-name">
                     <Compass size={14} strokeWidth={2} aria-hidden="true" />
                     {row.name}
@@ -959,7 +1230,6 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
             ))}
           </div>
         </aside>
-      ) : null}
       {!started && !dropping ? (
         <div className="scrim">
           <section className="panel">
@@ -1130,9 +1400,23 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
               </li>
             </ul>
             <p className="lede">
-              {snap.score > 0 && snap.score >= best ? "New best. " : best > 0 ? `Best ${clock(best)}. ` : ""}
-              R = Again
+              {snap.score > 0 && snap.score >= best ? "New best." : best > 0 ? `Best ${clock(best)}.` : ""}
             </p>
+            <button
+              type="button"
+              className="btn btn-primary play-btn"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                window.dispatchEvent(new Event("keel-again"));
+              }}
+              onClick={(event) => {
+                event.preventDefault();
+                window.dispatchEvent(new Event("keel-again"));
+              }}
+            >
+              Main menu
+            </button>
+            <p className="legend legend-inline">Space = Main menu</p>
           </section>
         </div>
       ) : (
@@ -1157,17 +1441,22 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                   <span>Taken</span>
                   {Math.round(snap.taken)}
                 </li>
-                <li className="sink-first">
-                  <span>1st</span>
-                  {snap.sunkFirst} {snap.sunkFirstPct}%
-                </li>
-                <li className="sink-second">
-                  <span>2nd</span>
-                  {snap.sunkSecond}
-                  {snap.sunkSecond === "—" ? "" : ` ${snap.sunkSecondPct}%`}
-                </li>
               </ul>
-              <p className="lede">R = Again</p>
+              <button
+                type="button"
+                className="btn btn-primary play-btn"
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  window.dispatchEvent(new Event("keel-again"));
+                }}
+                onClick={(event) => {
+                  event.preventDefault();
+                  window.dispatchEvent(new Event("keel-again"));
+                }}
+              >
+                Main menu
+              </button>
+              <p className="legend legend-inline">Space = Main menu</p>
             </section>
           ) : null}
           <div className="kill-feed">
@@ -1177,7 +1466,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                 className="kill-note"
                 style={{ opacity: note.age < 3 ? 1 : Math.max(0, 1 - (note.age - 3) / 1.4) }}
               >
-                {sayYou(note.line)}
+                {boldNames(sayYou(note.line))}
               </p>
             ))}
             {snap.kills.map((note) => (
@@ -1186,12 +1475,9 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                 className="kill-note"
                 style={{ opacity: note.age < 3 ? 1 : Math.max(0, 1 - (note.age - 3) / 1.4) }}
               >
-                {youName(note.killer)} killed:
-                <br />
-                1st {youName(note.firstName)} {note.first}%
-                <br />
-                2nd {youName(note.secondName)}
-                {note.secondName === "—" ? "" : ` ${note.second}%`}
+                {boldNames(
+                  `${youName(note.killer)} killed: 1st ${youName(note.firstName)} ${note.first}%${note.secondName === "—" ? "" : ` · 2nd ${youName(note.secondName)} ${note.second}%`}`,
+                )}
               </p>
             ))}
           </div>
@@ -1218,7 +1504,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
           ) : null}
           {started && snap.seat !== "queue" ? <Stick /> : null}
           {started && snap.seat !== "queue" ? (
-            <div className="side-dock">
+            <div className="side-dock" ref={dock}>
               <button
                 type="button"
                 className={`jet-timer${
@@ -1247,8 +1533,9 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                   {snap.flying ? (
                     <button
                       type="button"
-                      className="torpedo-timer is-full"
+                      className="torpedo-timer gun-pad is-full"
                       aria-label="Gun"
+                      ref={gunPad}
                       onPointerDown={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -1277,6 +1564,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
                       type="button"
                       className="aa-pad is-full"
                       aria-label="Anti-air"
+                      ref={aaPad}
                       onPointerDown={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -1433,7 +1721,7 @@ export function Overlay({ onReady }: { onReady?: () => void }) {
           ) : null}
           <p className="legend">
             {snap.sinking
-              ? "R = Again"
+              ? "Space = Main menu"
               : snap.flying
                 ? "W = Dive · S = Climb · A = Left · D = Right · J = Gun · K = Bomb · L = Boost · Space = Return · 5 = Tune · 6 = Stats"
                 : "W = Ahead · S = Astern · A = Left · D = Right · J = Anti-Air · K = Mine · L = Boost · I = Torpedo or jet brake · Space = Launch · 5 = Tune · 6 = Stats"}
@@ -1488,6 +1776,7 @@ function Stick() {
   const ring = useRef<HTMLSpanElement>(null);
   const count = useRef<HTMLSpanElement>(null);
   const held = useRef(0);
+  const span = useRef(0);
   useEffect(() => {
     let frame = 0;
     const tick = () => {
@@ -1496,6 +1785,39 @@ function Stick() {
       const left = ship.enter;
       if (left > held.current) held.current = left;
       if (left <= 0.04) held.current = 0;
+      let intro = 0;
+      if (left > 0.04) {
+        stick.x = 0;
+        stick.y = 0;
+        const gap = Math.max(0, 0.5 - fallsProgress(ship.x, ship.z));
+        if (gap > 0.02) {
+          if (gap > span.current) span.current = gap;
+          intro = Math.min(1, gap / Math.max(span.current, 0.001));
+        } else if (span.current > 0.02) intro = 0;
+        else intro = 1;
+      } else span.current = 0;
+      const traveled = 1 - intro;
+      const leave = Math.pow(Math.min(1, Math.max(0, traveled)), 2.2);
+      const ease = 1 - leave;
+      if (node) {
+        if (ease > 0.004) {
+          const parent = node.offsetParent as HTMLElement | null;
+          const pw = parent?.clientWidth || window.innerWidth;
+          const ph = parent?.clientHeight || window.innerHeight;
+          const cx = node.offsetLeft + node.offsetWidth / 2;
+          const cy = node.offsetTop + node.offsetHeight / 2;
+          const dx = (pw / 2 - cx) * ease;
+          const dy = (ph / 2 - cy) * ease;
+          const scale = 1 + ease * 2;
+          node.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${scale.toFixed(3)})`;
+          node.style.zIndex = "12";
+          node.style.pointerEvents = "none";
+        } else {
+          node.style.transform = "";
+          node.style.zIndex = "";
+          node.style.pointerEvents = left > 0.04 ? "none" : "";
+        }
+      }
       if (node && mark) {
         const max = node.clientWidth * 0.34;
         const axes = inputAxes();
@@ -1517,6 +1839,7 @@ function Stick() {
     return () => cancelAnimationFrame(frame);
   }, []);
   const place = (clientX: number, clientY: number) => {
+    if (ship.enter > 0.04) return;
     const node = base.current;
     if (!node) return;
     const rect = node.getBoundingClientRect();

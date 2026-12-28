@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { WORLD_R, run, ship, shot } from "@/game/sim";
+import { WORLD_R, run, ship, shot, torpedoes } from "@/game/sim";
 import { boot } from "@/game/boot";
 import { peers } from "@/game/peers";
+import { sea } from "@/game/sea";
 import { waveHeight } from "@/game/waves";
 
 const waveFn = /* glsl */ `
@@ -111,8 +112,6 @@ const fragmentShader = /* glsl */ `
     float crossPattern = sin(p.x * 0.13 - p.y * 0.09 + uTime * 0.34) * 0.5 + 0.5;
     float foam = crest * smoothstep(0.28, 0.95, foamPattern * 0.62 + crossPattern * 0.38);
     float traced = 0.0;
-    vec2 fromShip = p - uShip;
-    if (dot(fromShip, fromShip) < 32400.0) {
     float count = min(uWakeN, 36.0);
     for (int i = 0; i < 35; i++) {
       if (float(i) + 1.0 >= count) break;
@@ -121,7 +120,7 @@ const fragmentShader = /* glsl */ `
       vec2 b = uWake[i + 1].xy;
       vec2 ab = b - a;
       float len2 = dot(ab, ab);
-      if (len2 < 0.15 || len2 > 900.0) continue;
+      if (len2 < 0.15 || len2 > 6400.0) continue;
       float t = clamp(dot(p - a, ab) / len2, 0.0, 1.0);
       vec2 closest = a + ab * t;
       float inv = inversesqrt(len2);
@@ -137,7 +136,6 @@ const fragmentShader = /* glsl */ `
       float wash = 1.0 - smoothstep(0.35, off, length(p - closest));
       float boil = 0.8 + 0.2 * sin(p.x * 0.33 + p.y * 0.21 - uTime * 1.5 + along * 0.35);
       traced = max(traced, (rail * 0.96 + wash * 0.3) * fade * boil);
-    }
     }
     vec2 fwd = normalize(uFwd + vec2(0.0001));
     vec2 rel = p - uShip;
@@ -718,166 +716,260 @@ function BaseClouds() {
   );
 }
 
-const WAKE_N = 64;
+const WAKE_N = 220;
+const ACROSS = 5;
 
-type WakeSample = {
-  x: number;
-  z: number;
-  rx: number;
-  rz: number;
-  born: number;
-  speed: number;
-  boost: number;
-  cut: boolean;
-};
+type WakePoint = { x: number; z: number; born: number; speed?: number };
+
+function wakeShape(pace: number) {
+  const knots = Math.max(0, Math.min(1, (pace - 1.2) / 13));
+  return {
+    reach: (28 + knots * 64) * 0.8,
+    base: 2.7 - knots * 1.45,
+    open: 0.062 - knots * 0.034,
+  };
+}
 
 function Wake({
   pose,
 }: {
   pose: () => { x: number; z: number; fx: number; fz: number; speed: number; boost: number; live: boolean };
 }) {
-  const history = useRef<WakeSample[]>([]);
+  const trail = useRef<WakePoint[]>([]);
+  const last = useRef<{ x: number; z: number; t: number } | null>(null);
+  const paceHold = useRef(0);
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 } },
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+        vertexShader: /* glsl */ `
+          uniform float uTime;
+          attribute vec4 color;
+          varying vec4 vColor;
+          ${waveFn}
+          void main() {
+            vec4 world = modelMatrix * vec4(position, 1.0);
+            world.y = waveHeight(world.xz, uTime) + 0.12;
+            vColor = color;
+            gl_Position = projectionMatrix * viewMatrix * world;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec4 vColor;
+          void main() {
+            if (vColor.a < 0.015) discard;
+            gl_FragColor = vColor;
+          }
+        `,
+      }),
+    [],
+  );
   const geometry = useMemo(() => {
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(WAKE_N * 4 * 3), 3));
-    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(WAKE_N * 4 * 4), 4));
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(WAKE_N * ACROSS * 3), 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(WAKE_N * ACROSS * 4), 4));
     geo.setIndex([]);
     return geo;
   }, []);
   useFrame((state) => {
     const now = performance.now() * 0.001;
-    const time = state.clock.elapsedTime;
+    material.uniforms.uTime.value = state.clock.elapsedTime;
     const sample = pose();
-    const points = history.current;
-    const speed = sample.speed;
-    const moving = sample.live && Math.abs(speed) > 0.7;
-    const head = points[0];
-    if (!sample.live) {
-      const anchor = head ? Math.hypot(sample.x - head.x, sample.z - head.z) : 0;
-      if (anchor > 80) points.length = 0;
+    const prev = last.current;
+    const dt = prev ? Math.max(1 / 240, Math.min(0.05, now - prev.t)) : 1 / 60;
+    const stepX = prev ? sample.x - prev.x : 0;
+    const stepZ = prev ? sample.z - prev.z : 0;
+    const step = Math.hypot(stepX, stepZ);
+    const measured = step / dt;
+    last.current = { x: sample.x, z: sample.z, t: now };
+    let dirX = sample.fx;
+    let dirZ = sample.fz;
+    if (step > 0.02) {
+      dirX = stepX / step;
+      dirZ = stepZ / step;
     }
-    if (moving) {
-      const astern = speed < 0 ? 1 : -1;
-      const emitX = sample.x + sample.fx * 13.6 * astern;
-      const emitZ = sample.z + sample.fz * 13.6 * astern;
-      const rx = -sample.fz;
-      const rz = sample.fx;
-      const jump = head ? Math.hypot(emitX - head.x, emitZ - head.z) : 0;
-      if (jump > 70) points.length = 0;
-      const fresh = !points.length || jump > 8 || jump > 1.35;
-      if (!points.length || jump > 70 || fresh) {
-        if (points.length < WAKE_N) {
-          points.unshift({
-            x: emitX,
-            z: emitZ,
-            rx,
-            rz,
+    const pace = Math.max(measured, Math.abs(sample.speed));
+    const onSea = (x: number, z: number) => Math.hypot(x, z) < WORLD_R - 16;
+    paceHold.current += (pace - paceHold.current) * (pace > paceHold.current ? 0.45 : 0.06);
+    const list = trail.current;
+    const sternX = sample.x - sample.fx * 16.8;
+    const sternZ = sample.z - sample.fz * 16.8;
+    const wet = onSea(sample.x, sample.z) && onSea(sternX, sternZ);
+    const moving = sample.live && wet && pace > 0.35 && (measured > 0.05 || step > 0.002);
+    if (!wet) {
+      list.length = 0;
+    } else if (moving) {
+      const head = list[0];
+      const jump = head ? Math.hypot(sternX - head.x, sternZ - head.z) : 999;
+      if (jump > 48) list.length = 0;
+      if (!list.length || jump >= 0.42) {
+        list.unshift({ x: sternX, z: sternZ, born: now, speed: Math.max(pace, paceHold.current) });
+        if (list.length > WAKE_N) list.pop();
+      } else if (head) {
+        head.x = sternX;
+        head.z = sternZ;
+        head.born = now;
+        head.speed = Math.max(pace, paceHold.current);
+      }
+      if (list.length > 0 && list.length < 6) {
+        const ux = -dirX;
+        const uz = -dirZ;
+        while (list.length < 6) {
+          const tail = list[list.length - 1];
+          const nx = tail.x + ux * 0.9;
+          const nz = tail.z + uz * 0.9;
+          if (!onSea(nx, nz)) break;
+          list.push({
+            x: nx,
+            z: nz,
             born: now,
-            speed: Math.abs(speed),
-            boost: sample.boost,
-            cut: jump > 8 && jump <= 70,
-          });
-        } else {
-          points.pop();
-          points.unshift({
-            x: emitX,
-            z: emitZ,
-            rx,
-            rz,
-            born: now,
-            speed: Math.abs(speed),
-            boost: sample.boost,
-            cut: jump > 8 && jump <= 70,
+            speed: Math.max(pace, 5, paceHold.current),
           });
         }
-      } else {
-        head.x = emitX;
-        head.z = emitZ;
-        head.rx = rx;
-        head.rz = rz;
-        head.speed = Math.abs(speed);
-        head.boost = sample.boost;
-        head.born = now;
       }
     }
-    while (points.length) {
-      const tail = points[points.length - 1];
-      const life = 2.1 + Math.min(1, tail.speed / 14) * 4.6;
-      if (now - tail.born <= life) break;
-      points.pop();
+    for (let i = 0; i < list.length; i++) {
+      if (!onSea(list[i].x, list[i].z)) {
+        list.length = i;
+        break;
+      }
+    }
+    const shape = wakeShape(Math.max(paceHold.current, list[0]?.speed || 0, moving ? 4.5 : 0));
+    let walked = 0;
+    let keep = list.length;
+    for (let i = 0; i < list.length - 1; i++) {
+      walked += Math.hypot(list[i].x - list[i + 1].x, list[i].z - list[i + 1].z);
+      if (walked > shape.reach || now - list[i + 1].born > 8) {
+        keep = i + 1;
+        break;
+      }
+    }
+    if (keep < list.length) list.length = keep;
+    const draw: { x: number; z: number; wide: number }[] = [];
+    const count = Math.min(list.length, WAKE_N);
+    for (let i = 0; i < count && draw.length < WAKE_N; i++) {
+      const curr = list[i];
+      const prev = list[Math.max(0, i - 1)];
+      const next = list[Math.min(count - 1, i + 1)];
+      const ax = curr.x - prev.x;
+      const az = curr.z - prev.z;
+      const bx = next.x - curr.x;
+      const bz = next.z - curr.z;
+      const la = Math.hypot(ax, az);
+      const lb = Math.hypot(bx, bz);
+      let turn = 0;
+      if (i > 0 && i < count - 1 && la > 0.08 && lb > 0.08) {
+        turn = Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb))));
+      }
+      if (turn > 0.5 && draw.length < WAKE_N - 3) {
+        const inx = ax / la;
+        const inz = az / la;
+        const outx = bx / lb;
+        const outz = bz / lb;
+        const sign = inx * outz - inz * outx >= 0 ? 1 : -1;
+        const ox = -inz * sign;
+        const oz = inx * sign;
+        const bulge = Math.min(3.6, (turn - 0.35) * 3.1);
+        draw.push({
+          x: prev.x * 0.3 + curr.x * 0.7 + ox * bulge * 0.45,
+          z: prev.z * 0.3 + curr.z * 0.7 + oz * bulge * 0.45,
+          wide: bulge * 0.7,
+        });
+        draw.push({ x: curr.x + ox * bulge, z: curr.z + oz * bulge, wide: bulge * 1.15 });
+        draw.push({
+          x: curr.x * 0.7 + next.x * 0.3 + ox * bulge * 0.45,
+          z: curr.z * 0.7 + next.z * 0.3 + oz * bulge * 0.45,
+          wide: bulge * 0.7,
+        });
+      } else {
+        draw.push({ x: curr.x, z: curr.z, wide: 0 });
+      }
+    }
+    const drawn = draw.length;
+    const travelAt: number[] = new Array(drawn);
+    walked = 0;
+    for (let i = 0; i < drawn; i++) {
+      travelAt[i] = walked;
+      if (i + 1 < drawn) walked += Math.hypot(draw[i].x - draw[i + 1].x, draw[i].z - draw[i + 1].z);
     }
     const position = geometry.getAttribute("position") as THREE.BufferAttribute;
     const color = geometry.getAttribute("color") as THREE.BufferAttribute;
-    const count = Math.min(points.length, WAKE_N);
-    const traveled = new Array<number>(count).fill(0);
-    for (let i = 1; i < count; i++) {
-      const prev = points[i - 1];
-      const point = points[i];
-      const step = prev.cut ? 0 : Math.hypot(point.x - prev.x, point.z - prev.z);
-      traveled[i] = prev.cut ? 0 : traveled[i - 1] + step;
-    }
+    const index: number[] = [];
     for (let i = 0; i < WAKE_N; i++) {
-      const point = i < count ? points[i] : null;
-      for (let strip = 0; strip < 2; strip++) {
-        const slot = strip * WAKE_N * 2 + i * 2;
-        if (!point) {
-          position.setXYZ(slot, 0, -20, 0);
-          position.setXYZ(slot + 1, 0, -20, 0);
-          color.setXYZW(slot, 0.78, 0.9, 0.92, 0);
-          color.setXYZW(slot + 1, 0.78, 0.9, 0.92, 0);
-          continue;
+      const slot = i * ACROSS;
+      const point = i < drawn ? draw[i] : null;
+      if (!point) {
+        for (let k = 0; k < ACROSS; k++) {
+          position.setXYZ(slot + k, 0, -30, 0);
+          color.setXYZW(slot + k, 0.9, 0.96, 0.98, 0);
         }
-        const sp = Math.min(1.35, point.speed / 14);
-        const life = 2.1 + Math.min(1, point.speed / 14) * 4.6;
-        const age = Math.min(1, (now - point.born) / life);
-        const fade = 1 - age;
-        const along = traveled[i] || 0;
-        const sign = strip === 0 ? -1 : 1;
-        const open = along * (0.045 + sp * 0.07);
-        const spread = 1.65 + sp * 0.85 + open;
-        const flutter = 0.86 + Math.sin(time * 3.4 + i * 0.85 + strip) * 0.14;
-        const half = (0.15 + sp * 0.36 + point.boost * 0.28) * flutter * (0.55 + fade * 0.45);
-        const side = sign * spread;
-        const x0 = point.x + point.rx * (side + half);
-        const z0 = point.z + point.rz * (side + half);
-        const x1 = point.x + point.rx * (side - half);
-        const z1 = point.z + point.rz * (side - half);
-        const y0 = waveHeight(x0, z0, time) + 0.06;
-        const y1 = waveHeight(x1, z1, time) + 0.06;
-        position.setXYZ(slot, x0, y0, z0);
-        position.setXYZ(slot + 1, x1, y1, z1);
-        const broken = 0.72 + 0.28 * Math.abs(Math.sin(time * 2.2 + i * 1.3 + strip));
-        const alpha = (0.34 + sp * 0.7 + point.boost * 0.2) * Math.pow(fade, 0.55) * broken;
-        color.setXYZW(slot, 0.8, 0.92, 0.93, alpha);
-        color.setXYZW(slot + 1, 0.74, 0.88, 0.9, alpha * 0.45);
+        continue;
+      }
+      const newer = draw[Math.max(0, i - 1)];
+      const older = draw[Math.min(drawn - 1, i + 1)];
+      let tx = newer.x - older.x;
+      let tz = newer.z - older.z;
+      const span = Math.hypot(tx, tz) || 1;
+      tx /= span;
+      tz /= span;
+      const px = -tz;
+      const pz = tx;
+      const along = shape.reach > 1 ? Math.min(1, travelAt[i] / shape.reach) : 0;
+      const flutter = Math.sin(now * 1.55 + travelAt[i] * 0.47) * along * along * 0.42;
+      const tail = Math.max(0, (along - 0.58) / 0.42);
+      const flare = tail * tail * (2.4 + shape.base * 0.9);
+      let pinch = 1;
+      if (travelAt[i] < 14) {
+        if (travelAt[i] < 5.5) {
+          const u = travelAt[i] / 5.5;
+          const round = Math.sin(u * Math.PI * 0.5);
+          pinch = 0.5 * (0.05 + 0.95 * round);
+        } else {
+          const u = (travelAt[i] - 5.5) / 8.5;
+          const ease = u * u * (3 - 2 * u);
+          pinch = 0.5 + 0.5 * ease;
+        }
+      }
+      const half = (shape.base + travelAt[i] * shape.open + flutter + flare) * pinch + point.wide;
+      const dissolve = along * along;
+      const body = 1 - dissolve;
+      const feather = 0.55 + along * 1.35 + flare * 0.7 + point.wide * 0.35;
+      const rails = [
+        { off: -(half + feather), alpha: 0 },
+        { off: -half, alpha: 0.86 * body },
+        { off: 0, alpha: 0.2 * body * (1 - along * 0.7) },
+        { off: half, alpha: 0.86 * body },
+        { off: half + feather, alpha: 0 },
+      ];
+      const sea = along * 0.75;
+      const r = 0.9 - sea * 0.72;
+      const g = 0.96 - sea * 0.5;
+      const b = 0.98 - sea * 0.36;
+      for (let k = 0; k < ACROSS; k++) {
+        const rail = rails[k];
+        position.setXYZ(slot + k, point.x + px * rail.off, 0, point.z + pz * rail.off);
+        color.setXYZW(slot + k, r, g, b, rail.alpha);
       }
     }
-    const index: number[] = [];
-    for (let strip = 0; strip < 2; strip++) {
-      const base = strip * WAKE_N * 2;
-      for (let i = 0; i < count - 1; i++) {
-        if (points[i].cut) continue;
-        const a = base + i * 2;
-        index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    for (let i = 0; i < drawn - 1; i++) {
+      for (let k = 0; k < ACROSS - 1; k++) {
+        const a = i * ACROSS + k;
+        const b = (i + 1) * ACROSS + k;
+        index.push(a, b, a + 1, b, b + 1, a + 1);
       }
     }
     geometry.setIndex(index);
     position.needsUpdate = true;
     color.needsUpdate = true;
   });
-  return (
-    <mesh geometry={geometry} frustumCulled={false} renderOrder={4}>
-      <meshBasicMaterial
-        vertexColors
-        transparent
-        depthWrite={false}
-        toneMapped={false}
-        side={THREE.DoubleSide}
-        polygonOffset
-        polygonOffsetFactor={-2}
-      />
-    </mesh>
-  );
+  return <mesh geometry={geometry} material={material} frustumCulled={false} renderOrder={4} />;
 }
 
 function Wakes() {
@@ -889,7 +981,7 @@ function Wakes() {
           z: ship.z,
           fx: ship.fx,
           fz: ship.fz,
-          speed: ship.speed,
+          speed: shot.active && ship.shownSpeed ? ship.shownSpeed : ship.speed,
           boost: ship.boosting ? 1 : 0,
           live: ship.started && ship.hp > 0 && !run.over && !run.falling,
         })}
@@ -908,6 +1000,205 @@ function Wakes() {
           })}
         />
       ))}
+      <TorpedoWakes />
+    </>
+  );
+}
+
+const FISH_SLOTS = 12;
+const SLEEVE = 10;
+const FISH_TRAIL = 28;
+
+function sleeveAt(t: number) {
+  const along = 2.42 - t * 3.5;
+  const beam = 0.02 + t * 0.82;
+  const bow = 1 - t * 0.45;
+  return { along, beam, bow };
+}
+
+function TorpedoWakes() {
+  const trails = useRef(Array.from({ length: FISH_SLOTS }, () => [] as WakePoint[]));
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: { uTime: { value: 0 } },
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -4,
+        polygonOffsetUnits: -4,
+        vertexShader: /* glsl */ `
+          uniform float uTime;
+          attribute vec4 color;
+          varying vec4 vColor;
+          ${waveFn}
+          void main() {
+            vec4 world = modelMatrix * vec4(position, 1.0);
+            world.y = waveHeight(world.xz, uTime) + 0.1;
+            vColor = color;
+            gl_Position = projectionMatrix * viewMatrix * world;
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          varying vec4 vColor;
+          void main() {
+            if (vColor.a < 0.02) discard;
+            gl_FragColor = vColor;
+          }
+        `,
+      }),
+    [],
+  );
+  const sleeveGeo = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(FISH_SLOTS * SLEEVE * 4 * 3), 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(FISH_SLOTS * SLEEVE * 4 * 4), 4));
+    geo.setIndex([]);
+    return geo;
+  }, []);
+  const trailGeo = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(FISH_SLOTS * FISH_TRAIL * 2 * 3), 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(FISH_SLOTS * FISH_TRAIL * 2 * 4), 4));
+    geo.setIndex([]);
+    return geo;
+  }, []);
+  useFrame((state) => {
+    const now = performance.now() * 0.001;
+    material.uniforms.uTime.value = state.clock.elapsedTime;
+    const fish: Array<{ x: number; z: number; fx: number; fz: number } | null> = [];
+    torpedoes.forEach((item) => {
+      if (!item.live) {
+        fish.push(null);
+        return;
+      }
+      const pace = Math.hypot(item.vx, item.vz) || 1;
+      fish.push({ x: item.x, z: item.z, fx: item.vx / pace, fz: item.vz / pace });
+    });
+    while (fish.length < 4) fish.push(null);
+    for (const item of sea.ordnance.torpedoes || []) {
+      if (fish.length >= FISH_SLOTS) break;
+      if (item.owner === sea.id) continue;
+      const pace = Math.hypot(item.fx, item.fz) || 1;
+      fish.push({ x: item.x, z: item.z, fx: item.fx / pace, fz: item.fz / pace });
+    }
+    while (fish.length < FISH_SLOTS) fish.push(null);
+
+    const sleevePos = sleeveGeo.getAttribute("position") as THREE.BufferAttribute;
+    const sleeveCol = sleeveGeo.getAttribute("color") as THREE.BufferAttribute;
+    const sleeveIndex: number[] = [];
+    const trailPos = trailGeo.getAttribute("position") as THREE.BufferAttribute;
+    const trailCol = trailGeo.getAttribute("color") as THREE.BufferAttribute;
+    const trailIndex: number[] = [];
+
+    for (let slot = 0; slot < FISH_SLOTS; slot++) {
+      const item = fish[slot];
+      const list = trails.current[slot];
+      if (item) {
+        const ex = item.x - item.fx * 2.7;
+        const ez = item.z - item.fz * 2.7;
+        const head = list[0];
+        const jump = head ? Math.hypot(ex - head.x, ez - head.z) : 999;
+        if (jump > 30) list.length = 0;
+        if (!list.length || jump > 1.1) {
+          list.unshift({ x: ex, z: ez, born: now });
+          if (list.length > FISH_TRAIL) list.pop();
+        } else if (head) {
+          head.x = ex;
+          head.z = ez;
+          head.born = now;
+        }
+      }
+      while (list.length && now - list[list.length - 1].born > 0.9) list.pop();
+
+      const rx = item ? -item.fz : 0;
+      const rz = item ? item.fx : 0;
+      for (let side = 0; side < 2; side++) {
+        const sign = side === 0 ? -1 : 1;
+        const base = (slot * 2 + side) * SLEEVE * 2;
+        for (let i = 0; i < SLEEVE; i++) {
+          const v = base + i * 2;
+          if (!item) {
+            sleevePos.setXYZ(v, 0, -30, 0);
+            sleevePos.setXYZ(v + 1, 0, -30, 0);
+            sleeveCol.setXYZW(v, 0.9, 0.96, 0.97, 0);
+            sleeveCol.setXYZW(v + 1, 0.9, 0.96, 0.97, 0);
+            continue;
+          }
+          const t = i / (SLEEVE - 1);
+          const here = sleeveAt(t);
+          const next = sleeveAt(Math.min(1, t + 0.08));
+          let dx = (next.along - here.along) * item.fx + (next.beam - here.beam) * sign * rx;
+          let dz = (next.along - here.along) * item.fz + (next.beam - here.beam) * sign * rz;
+          const span = Math.hypot(dx, dz) || 1;
+          dx /= span;
+          dz /= span;
+          const px = -dz;
+          const pz = dx;
+          const cx = item.x + item.fx * here.along + rx * sign * here.beam;
+          const cz = item.z + item.fz * here.along + rz * sign * here.beam;
+          const half = 0.11 + (1 - t) * 0.05;
+          sleevePos.setXYZ(v, cx + px * half, 0, cz + pz * half);
+          sleevePos.setXYZ(v + 1, cx - px * half, 0, cz - pz * half);
+          const alpha = 0.22 + here.bow * 0.7;
+          sleeveCol.setXYZW(v, 0.9, 0.96, 0.98, alpha);
+          sleeveCol.setXYZW(v + 1, 0.78, 0.9, 0.94, alpha * 0.4);
+        }
+        for (let i = 0; i < SLEEVE - 1; i++) {
+          if (!item) break;
+          const a = base + i * 2;
+          sleeveIndex.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+
+      const base = slot * FISH_TRAIL * 2;
+      const count = Math.min(list.length, FISH_TRAIL);
+      for (let i = 0; i < FISH_TRAIL; i++) {
+        const v = base + i * 2;
+        const point = i < count ? list[i] : null;
+        if (!point) {
+          trailPos.setXYZ(v, 0, -30, 0);
+          trailPos.setXYZ(v + 1, 0, -30, 0);
+          trailCol.setXYZW(v, 0.9, 0.96, 0.97, 0);
+          trailCol.setXYZW(v + 1, 0.9, 0.96, 0.97, 0);
+          continue;
+        }
+        const newer = list[Math.max(0, i - 1)];
+        const older = list[Math.min(count - 1, i + 1)];
+        let dx = newer.x - older.x;
+        let dz = newer.z - older.z;
+        const span = Math.hypot(dx, dz) || 1;
+        dx /= span;
+        dz /= span;
+        const px = -dz;
+        const pz = dx;
+        const age = Math.min(1, (now - point.born) / 0.9);
+        const fade = Math.pow(1 - age, 0.8);
+        const half = 0.16 + fade * 0.28;
+        trailPos.setXYZ(v, point.x + px * half, 0, point.z + pz * half);
+        trailPos.setXYZ(v + 1, point.x - px * half, 0, point.z - pz * half);
+        const alpha = 0.72 * fade;
+        trailCol.setXYZW(v, 0.9, 0.96, 0.98, alpha);
+        trailCol.setXYZW(v + 1, 0.8, 0.91, 0.94, alpha * 0.35);
+      }
+      for (let i = 0; i < count - 1; i++) {
+        const a = base + i * 2;
+        trailIndex.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    sleeveGeo.setIndex(sleeveIndex);
+    trailGeo.setIndex(trailIndex);
+    sleevePos.needsUpdate = true;
+    sleeveCol.needsUpdate = true;
+    trailPos.needsUpdate = true;
+    trailCol.needsUpdate = true;
+  });
+  return (
+    <>
+      <mesh geometry={sleeveGeo} material={material} frustumCulled={false} renderOrder={4} />
+      <mesh geometry={trailGeo} material={material} frustumCulled={false} renderOrder={4} />
     </>
   );
 }
@@ -1046,7 +1337,7 @@ export function Ocean() {
     }
     while (points.length) {
       const tail = points[points.length - 1];
-      const life = 3.4 + Math.min(8.5, tail.width * 4.2);
+      const life = 16.0 + Math.min(6.0, tail.width * 3.0);
       if (now - tail.born <= life) break;
       points.pop();
     }
@@ -1058,11 +1349,11 @@ export function Ocean() {
         samples[i].set(0, 0, 0, 0);
         continue;
       }
-      const life = 3.4 + Math.min(8.5, point.width * 4.2);
+      const life = 16.0 + Math.min(6.0, point.width * 3.0);
       const fade = Math.max(0, 1 - (now - point.born) / life);
       samples[i].set(point.x, point.z, fade * Math.min(1, 0.45 + point.width), point.cut ? -point.width : point.width);
     }
-    material.uniforms.uWakeN.value = count;
+    material.uniforms.uWakeN.value = 0;
     const followX = shot.active ? shot.x : ship.x;
     const followZ = shot.active ? shot.z : ship.z;
     const surface = waveHeight(followX, followZ, time);

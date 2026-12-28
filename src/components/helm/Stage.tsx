@@ -3,6 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { BallCollider, CuboidCollider, RigidBody, type RapierRigidBody } from "@react-three/rapier";
 import * as THREE from "three";
 import { lobby } from "@/game/lobby";
+import { jetAnchors, playerJet, setPlayerJet } from "@/game/jet-rig";
 import { peers, sorties, watchedPeer } from "@/game/peers";
 import { ship, shot, ghost, rounds, bombs, splashes, torpedoes, wreck, tune, blooms, kablams, botTune, WORLD_R, run, seaVeil } from "@/game/sim";
 import { skyAngle } from "@/game/sky";
@@ -10,7 +11,7 @@ import { waveHeight } from "@/game/waves";
 import { Lamp, Phantom, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
 import { sea } from "@/game/sea";
-import { mixWhistle, playSkybomb } from "@/game/audio";
+import { mixWhistle } from "@/game/audio";
 import { boot } from "@/game/boot";
 
 const eye = new THREE.Vector3();
@@ -612,34 +613,17 @@ function BoostFlame() {
 const TRAIL_N = 120;
 const TRAIL_LIFE = 2.8;
 const TRAIL_STEP = 0.32;
-const rig = new THREE.Object3D();
 const tipV = new THREE.Vector3();
-const LEFT_WING = new THREE.Vector3(-0.75, 0.33, 0.56);
-const RIGHT_WING = new THREE.Vector3(0.75, 0.33, 0.56);
+const LEFT_WING = new THREE.Vector3(-0.753, 0.332, 0.498);
+const RIGHT_WING = new THREE.Vector3(0.753, 0.332, 0.498);
 
-function wingTips(
-  x: number,
-  y: number,
-  z: number,
-  yaw: number,
-  pitch: number,
-  roll: number,
-  nx: number,
-  ny: number,
-  nz: number,
-) {
-  const sp = Math.sin(pitch);
-  const cp = Math.cos(pitch);
-  rig.up.set(Math.sin(yaw) * sp, cp, Math.cos(yaw) * sp);
-  rig.position.set(x, y, z);
-  rig.lookAt(x - nx, y - ny, z - nz);
-  rig.rotateZ(roll);
-  rig.updateMatrixWorld(true);
-  tipV.copy(LEFT_WING).applyMatrix4(rig.matrixWorld);
+function tipsFrom(node: THREE.Object3D, hot: number) {
+  node.updateMatrixWorld();
+  tipV.copy(LEFT_WING).applyMatrix4(node.matrixWorld);
   const left = { x: tipV.x, y: tipV.y, z: tipV.z };
-  tipV.copy(RIGHT_WING).applyMatrix4(rig.matrixWorld);
+  tipV.copy(RIGHT_WING).applyMatrix4(node.matrixWorld);
   const right = { x: tipV.x, y: tipV.y, z: tipV.z };
-  return { left, right };
+  return { left, right, hot };
 }
 
 function JetTrails() {
@@ -685,25 +669,15 @@ function JetTrails() {
     })),
   );
 
-  useFrame(() => {
+  useFrame((state) => {
     const now = performance.now() * 0.001;
-    const sources: Array<ReturnType<typeof wingTips> & { hot: number } | null> = [
-      shot.active && !shot.wet
-        ? {
-            ...wingTips(shot.x, shot.y, shot.z, shot.yaw, shot.pitch, shot.roll, shot.nx, shot.ny, shot.nz),
-            hot: ship.boosting ? 1 : 0,
-          }
-        : null,
+    const sources: Array<ReturnType<typeof tipsFrom> | null> = [
+      shot.active && !shot.wet && playerJet ? tipsFrom(playerJet, ship.boosting ? 1 : 0) : null,
     ];
-    for (const sortie of sorties) {
-      sources.push(
-        sortie.live
-          ? {
-              ...wingTips(sortie.x, sortie.y, sortie.z, sortie.yaw, sortie.pitch, sortie.roll, sortie.nx, sortie.ny, sortie.nz),
-              hot: 0,
-            }
-          : null,
-      );
+    for (let index = 0; index < sorties.length; index++) {
+      const sortie = sorties[index];
+      const node = jetAnchors[index];
+      sources.push(sortie.live && node ? tipsFrom(node, 0) : null);
     }
     const write = (
       geom: THREE.BufferGeometry,
@@ -742,7 +716,10 @@ function JetTrails() {
             const committed = list[list.length - 2];
             const head = list[list.length - 1];
             const gap = Math.hypot(tip.x - committed.x, tip.y - committed.y, tip.z - committed.z);
-            if (gap >= TRAIL_STEP) list.push({ ...tip, born: now, hot: src.hot });
+            if (gap > 14) {
+              list.length = 0;
+              list.push({ ...tip, born: now, hot: src.hot });
+            } else if (gap >= TRAIL_STEP) list.push({ ...tip, born: now, hot: src.hot });
             else {
               head.x = tip.x;
               head.y = tip.y;
@@ -758,7 +735,9 @@ function JetTrails() {
       write(geos[i * 2], trail.left);
       write(geos[i * 2 + 1], trail.right);
     }
-  });
+    // A positive useFrame priority skips R3F's own draw. This pass runs last, so it has to draw.
+    state.gl.render(state.scene, state.camera);
+  }, 1);
 
   const lines = useMemo(
     () =>
@@ -799,7 +778,7 @@ function GhostJet() {
   return (
     <group ref={ref} visible={false}>
       <Suspense fallback={null}>
-        <Phantom />
+        <Phantom far />
       </Suspense>
     </group>
   );
@@ -809,6 +788,7 @@ export function Flyer() {
   const ref = useRef<THREE.Group>(null);
   useFrame(() => {
     const mesh = ref.current;
+    setPlayerJet(mesh);
     if (!mesh) return;
     const show = shot.active && !shot.wet;
     mesh.visible = show;
@@ -825,7 +805,7 @@ export function Flyer() {
   return (
     <group ref={ref} visible={false}>
       <Suspense fallback={null}>
-        <Phantom />
+        <Phantom far />
       </Suspense>
       <BoostFlame />
     </group>
@@ -1192,11 +1172,8 @@ function RemoteOrdnance() {
 
 function SkyBombs() {
   const refs = useRef<Array<THREE.Group | null>>([]);
-  const heard = useRef(false);
   useFrame(({ camera: view }) => {
     const list = sea.skybombs;
-    if (list.length === 0) heard.current = false;
-    else if (!heard.current && playSkybomb()) heard.current = true;
     let nearest = -1;
     let nearestProgress = 0;
     for (let index = 0; index < refs.current.length; index++) {

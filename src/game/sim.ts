@@ -35,6 +35,8 @@ export const ship = {
   aaWait: 0,
   /** Signed speed held while a jet is off the deck. */
   holdSpeed: 0,
+  /** Speed the white bar showed at launch, so it does not flicker through zero. */
+  shownSpeed: 0,
   name: "Ship-Wrekt",
   hull: "91",
   boost: 1,
@@ -630,10 +632,10 @@ const TUNE_DEFAULTS = {
   torpedoDamage: 180,
   torpedoWait: 15,
   torpedoSpeed: 46,
-  enterHold: 48,
+  enterHold: 110,
   pastEdge: 28,
-  birdTime: 2.8,
-  birdLift: 180,
+  birdTime: 5.2,
+  birdLift: 230,
   helm: 0.55,
   kablam: 1,
 };
@@ -650,7 +652,7 @@ function loadTune() {
     const saved = JSON.parse(raw) as Partial<typeof TUNE_DEFAULTS>;
     const next: Partial<typeof TUNE_DEFAULTS> = {};
     for (const key of Object.keys(TUNE_DEFAULTS) as Array<keyof typeof TUNE_DEFAULTS>) {
-      if (key === "speed" || key === "boost" || key === "bombWait" || key === "roll") continue;
+      if (key === "speed" || key === "boost" || key === "bombWait" || key === "roll" || key === "enterHold" || key === "birdTime" || key === "birdLift") continue;
       const value = saved[key];
       if (typeof value === "number" && Number.isFinite(value)) next[key] = value;
     }
@@ -825,6 +827,15 @@ export const botTune = {
   bomb: 1,
 };
 
+/** Out-on-sea row motion. Tuned from the 8 panel. Not saved. */
+export const boardTune = {
+  shake: 0.38,
+  sink: 1,
+  slide: 0.46,
+  tip: 28,
+  falls: 0.5,
+};
+
 /** 5 is the current fight. 1 is soft, 10 is sharp. */
 export function botLevel(level: number) {
   const n = Math.max(1, Math.min(10, level));
@@ -993,6 +1004,7 @@ export function clearFlight() {
   shot.turnHold = 0;
   shot.rollHold = 0;
   shot.turnScale = 2;
+  ship.shownSpeed = 0;
 }
 
 declare global {

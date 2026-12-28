@@ -6,7 +6,7 @@ import {
   type RapierRigidBody,
 } from "@react-three/rapier";
 import * as THREE from "three";
-import { mixFalls, mixTorpedoAlarm, playBomb, playEject, playFallSplash, playFire, playGun, playLaunch, playMine, playStrike, playTorpedo } from "@/game/audio";
+import { mixFalls, mixTorpedoAlarm, playBomb, playEject, playFallSplash, playFire, playFlightWarn, playGun, playLaunch, playMine, playStrike, playTorpedo } from "@/game/audio";
 import { consumeEdges, readControls, touch } from "@/game/input";
 import { peers, resolveRams, sorties, type Sortie } from "@/game/peers";
 import {
@@ -62,7 +62,7 @@ import {
 import { lobby } from "@/game/lobby";
 import { glideFrame, grantPack, noteLocal, sea } from "@/game/sea";
 import { surfacePose, waveHeight, waveVelocityY } from "@/game/waves";
-import { CARRIER_BOXES, buildCarrier, jetTouchesCarrier } from "@/components/helm/parts";
+import { CARRIER_BOXES, buildCarrier, jetReaches, jetTouchesCarrier, jetsOverlap } from "@/components/helm/parts";
 import { DeckJets, Lamp, RunwayLights, TowerLights, fadeNight, nightAmount } from "@/components/helm/phantom";
 import { glow } from "@/game/glow";
 import { HullFire } from "@/components/helm/Stage";
@@ -1052,6 +1052,8 @@ function stepGhost(dt: number, time: number) {
   }
 }
 
+let flightMarks = 0;
+
 export function Ship() {
   const body = useRef<RapierRigidBody>(null);
   const [mark, setMark] = useState(0);
@@ -1100,7 +1102,7 @@ export function Ship() {
       if (run.falling || run.over) {
         run.fallAge += dt;
         if (run.fallAge > 1.35) run.over = true;
-        if (run.over && consumeEdges(readControls()).reset) {
+        if (run.over && consumeEdges(readControls()).launch) {
           run.falling = false;
           run.over = false;
           run.fallAge = 0;
@@ -1130,6 +1132,7 @@ export function Ship() {
       if (Math.hypot(where.x, where.z) > WORLD_R - 8 && ship.enter <= 0) {
         run.falling = true;
         run.fallAge = 0;
+        ship.hp = 0;
         notePlaneDown("Falls", ship.name, `${ship.name} crashed into the falls`);
         clearOwnedMines(ship.name);
         clearOwnedChutes(ship.name);
@@ -1222,6 +1225,7 @@ export function Ship() {
     if (offMap && ship.started && !run.falling && !run.over && !wreck.sinking) {
       run.falling = true;
       run.fallAge = 0;
+      ship.hp = 0;
       notePlaneDown("Falls", ship.name, `${ship.name} crashed into the falls`);
       clearOwnedMines(ship.name);
       clearOwnedChutes(ship.name);
@@ -1335,40 +1339,58 @@ export function Ship() {
       ship.torpedoWait = Math.min(tune.torpedoWait, Math.max(0, ship.torpedoWait - dt));
       ship.aaWait = Math.max(0, ship.aaWait - dt);
       ship.launchWait = Math.max(0, ship.launchWait - dt);
-      if (edges.reset) {
+      let wentMenu = false;
+      if (run.over && edges.launch) {
+        wentMenu = true;
         serverDeath.current = false;
-        if (run.over || run.falling) {
-          run.falling = false;
-          run.over = false;
-          run.fallAge = 0;
-          ship.started = false;
-          window.dispatchEvent(new Event("keel-again"));
-        } else {
-          dropNearCenter(rb);
-        }
+        run.falling = false;
+        run.over = false;
+        run.fallAge = 0;
+        ship.started = false;
+        window.dispatchEvent(new Event("keel-again"));
+        respawned = true;
+      } else if (edges.reset && !wreck.sinking && !run.falling && !run.over) {
+        serverDeath.current = false;
+        dropNearCenter(rb);
         respawned = true;
       }
+      if (wreck.sinking && edges.launch) {
+        wentMenu = true;
+        serverDeath.current = false;
+        wreck.sinking = false;
+        wreck.age = 0;
+        ship.started = false;
+        window.dispatchEvent(new Event("keel-again"));
+      }
       if (shot.active) {
-        if (edges.launch && !shot.abandoned && !wreck.sinking) {
+        if (!wentMenu && edges.launch && !shot.abandoned && !wreck.sinking) {
           ejectPilot(shot.x, shot.y, shot.z, ship.name, true);
           playEject();
           clearFlight();
         }
-      } else if (edges.launch && ship.launchWait <= 0 && !run.falling && !wreck.sinking) {
-        const signed = vx * forward.x + vz * forward.z;
+      } else if (!wentMenu && edges.launch && ship.launchWait <= 0 && !run.falling && !wreck.sinking) {
+        const body = vx * forward.x + vz * forward.z;
+        const signed = Math.abs(body) > 0.5 ? body : ship.speed;
         if (signed < -1 || ship.throttle < -0.15) {
           ship.holdSpeed = ship.boosting ? -26 : Math.max(-26, Math.min(signed, -4));
-        } else if (ship.boosting || signed > 16) {
-          ship.holdSpeed = 16;
         } else {
-          const aimed = Math.max(signed, Math.max(0, ship.throttle) * 16);
-          ship.holdSpeed = Math.min(16, Math.max(8, aimed));
+          const full = sea.on ? 14.4 : 16;
+          if (ship.boosting || signed > full + 0.8) {
+            ship.holdSpeed = full;
+          } else {
+            const aimed = Math.max(signed, Math.max(0, ship.throttle) * full);
+            ship.holdSpeed = Math.min(full, Math.max(full * 0.5, aimed));
+          }
         }
+        ship.shownSpeed = signed;
         shot.active = true;
         shot.abandoned = false;
         shot.wet = false;
         shot.age = 0;
         shot.left = tune.flight;
+        flightMarks = 0;
+        shot.brakeLeft = 0;
+        shot.brakeWait = 0;
         shot.yaw = Math.atan2(-forward.x, -forward.z);
         shot.pitch = 0.22;
         shot.levelWait = 1.15;
@@ -1429,6 +1451,14 @@ export function Ship() {
       if (shot.active && !respawned) {
         shot.age += dt;
         shot.left = Math.max(0, tune.flight - shot.age);
+        for (const mark of [3, 2, 1]) {
+          const bit = 1 << mark;
+          if (shot.left > mark + 0.35) flightMarks &= ~bit;
+          else if ((flightMarks & bit) === 0 && tune.flight > mark && shot.left <= mark && shot.left > 0) {
+            flightMarks |= bit;
+            playFlightWarn();
+          }
+        }
         if (shot.age >= tune.flight && !wreck.sinking && shot.crashLeft <= 0 && !shot.wet) {
           ejectPilot(shot.x, shot.y, shot.z, ship.name, true);
           playEject();
@@ -1514,6 +1544,17 @@ export function Ship() {
         const water = waveHeight(shot.x, shot.z, time);
         const rim = Math.hypot(shot.x, shot.z);
         const struck = shot.age > 0.75 ? strikeHull(time, dt) : "";
+        let rammed: (typeof sorties)[number] | null = null;
+        if (!struck && shot.age > 0.45) {
+          for (const sortie of sorties) {
+            if (!sortie.live) continue;
+            const bot = peers.find((peer) => peer.id === sortie.id);
+            if (bot?.bot && sortie.age < 0.45) continue;
+            if (!jetsOverlap(shot, sortie)) continue;
+            rammed = sortie;
+            break;
+          }
+        }
         const beginCrash = () => {
           shot.crashLeft = 0.7;
         };
@@ -1541,6 +1582,18 @@ export function Ship() {
               : `${ship.name}'s jet flew into ${named}`;
           notePlaneDown(ship.name, named, line);
           reportJetCrash(lobby.selfId, struck);
+          beginCrash();
+        } else if (rammed) {
+          spawnKablam(shot.x, shot.y, shot.z);
+          spawnKablam(rammed.x, rammed.y, rammed.z);
+          spawnMote(splashes, shot.x, shot.y, shot.z, 0, 3, 0, 1);
+          playBomb();
+          const other = peers.find((peer) => peer.id === rammed.id);
+          const otherName = other?.name || "a jet";
+          notePlaneDown(ship.name, otherName, `${ship.name}'s jet flew into ${otherName}'s jet`);
+          rammed.live = false;
+          rammed.hp = 0;
+          if (other) other.launchIn = LAUNCH_COOLDOWN;
           beginCrash();
         } else if (
           shot.age > 0.45 &&
@@ -1612,7 +1665,7 @@ export function Ship() {
         }
         }
       } else if (!run.falling && !wreck.sinking) {
-        if (controls.gunHeld && ship.aaWait <= 0) {
+        if (controls.gunHeld && ship.enter <= 0.04 && ship.aaWait <= 0) {
           const target = nearestJet(px, py + 6, pz, AA_RANGE);
           if (target) {
             ship.aaWait = 0.16;
@@ -1669,6 +1722,27 @@ export function Ship() {
         const owner = peers.find((peer) => peer.id === sortie.id);
         if (owner) owner.launchIn = LAUNCH_COOLDOWN;
       }
+      for (let i = 0; i < sorties.length; i++) {
+        const a = sorties[i];
+        if (!a?.live) continue;
+        for (let j = i + 1; j < sorties.length; j++) {
+          const b = sorties[j];
+          if (!b?.live) continue;
+          if (!jetsOverlap(a, b)) continue;
+          spawnKablam(a.x, a.y, a.z);
+          spawnKablam(b.x, b.y, b.z);
+          playBomb();
+          const ownerA = peers.find((peer) => peer.id === a.id);
+          const ownerB = peers.find((peer) => peer.id === b.id);
+          notePlaneDown(ownerA?.name || "A jet", ownerB?.name || "a jet", `${ownerA?.name || "A jet"}'s jet flew into ${ownerB?.name || "a jet"}'s jet`);
+          a.live = false;
+          b.live = false;
+          a.hp = 0;
+          b.hp = 0;
+          if (ownerA?.bot) ownerA.launchIn = LAUNCH_COOLDOWN;
+          if (ownerB?.bot) ownerB.launchIn = LAUNCH_COOLDOWN;
+        }
+      }
     }
 
     const fwdSpeed = vx * forward.x + vz * forward.z;
@@ -1697,7 +1771,8 @@ export function Ship() {
       let nvz: number;
       if (flyingHold) {
         nvy = vy + ((lift - vy * 40) / mass - 9.81) * dt;
-        const cruise = fwdSpeed + (ship.holdSpeed - fwdSpeed) * Math.min(1, dt * 0.9);
+        ship.shownSpeed += (ship.holdSpeed - ship.shownSpeed) * Math.min(1, dt * 0.9);
+        const cruise = ship.shownSpeed;
         nvx = forward.x * cruise;
         nvz = forward.z * cruise;
         rb.setAngvel({ x: 0, y: 0, z: 0 }, true);
@@ -1809,7 +1884,7 @@ export function Ship() {
     ship.yaw = Math.atan2(-forward.x, -forward.z);
     const pace = posing && smooth ? smooth.speed : fwdSpeed;
     ship.speed = pace;
-    ship.knots = pace * 1.94384;
+    ship.knots = (shot.active ? ship.shownSpeed : pace) * 1.94384;
     ship.heading = (THREE.MathUtils.radToDeg(-ship.yaw) + 360) % 360;
     if (ship.started && !run.falling && !run.over) {
       resolveRams(time, dt);
@@ -1976,10 +2051,8 @@ function stepRafts(dt: number) {
       !run.falling &&
       Math.abs(along) < 20 &&
       Math.abs(side) < 9;
-    const jet =
-      shot.active &&
-      shot.y < 8 &&
-      Math.hypot(shot.x - raft.x, shot.z - raft.z) < 12;
+    const surface = waveHeight(raft.x, raft.z, performance.now() * 0.001) + 0.35;
+    const jet = shot.active && jetReaches(shot, raft.x, surface, raft.z, 1.45);
     if (boat || jet) {
       heal(0.33);
       raft.live = false;
@@ -2144,8 +2217,7 @@ function stepChutes(dt: number) {
       }
     }
     const canopyY = chute.falling ? chute.y + 1.1 : waveHeight(chute.x, chute.z, time) + 1.1;
-    const jetGrab =
-      shot.active && Math.hypot(shot.x - chute.x, shot.y - canopyY, shot.z - chute.z) < 16;
+    const jetGrab = shot.active && jetReaches(shot, chute.x, canopyY, chute.z, 0.95);
     if (jetGrab) caught = "you";
     if (caught === "you") {
       heal(0.066, chute.owner, chute.serverId || 0);

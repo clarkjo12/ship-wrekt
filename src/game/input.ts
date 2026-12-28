@@ -368,12 +368,13 @@ export function consumeEdges(held: {
   torpedoHeld: boolean;
   brakeHeld: boolean;
 }) {
-  const launch = (held.launchHeld && !prevLaunch) || launchQueued;
+  const sealed = ship.enter > 0.04 && !shot.active;
+  const launch = !sealed && ((held.launchHeld && !prevLaunch) || launchQueued);
   const bridge = held.bridgeEdge && !prevBridge;
   const reset = (held.resetEdge && !prevReset) || resetQueued;
-  const bomb = held.bombHeld && !prevBomb;
-  const torpedo = held.torpedoHeld && !prevTorpedo;
-  const brake = held.brakeHeld && !prevBrake;
+  const bomb = !sealed && held.bombHeld && !prevBomb;
+  const torpedo = !sealed && held.torpedoHeld && !prevTorpedo;
+  const brake = !sealed && held.brakeHeld && !prevBrake;
   prevLaunch = held.launchHeld;
   prevBridge = held.bridgeEdge;
   prevReset = held.resetEdge;
