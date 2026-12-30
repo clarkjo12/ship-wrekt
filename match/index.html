@@ -4916,11 +4916,88 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
           }
         `,fragmentShader:`
           varying vec3 vP;
+          vec3 N3(vec3 p) { return normalize(p); }
+          vec2 frame(vec3 d, vec3 n) {
+            vec3 pole = abs(n.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+            vec3 x = normalize(cross(pole, n));
+            vec3 y = cross(n, x);
+            vec3 r = d - n * dot(d, n);
+            return vec2(dot(r, x), dot(r, y));
+          }
           void main() {
             if (vP.y > -3400.0) discard;
+            vec3 dir = normalize(vP);
             float h = clamp(-vP.y / 8000.0, 0.0, 1.0);
             vec3 color = mix(vec3(0.07, 0.10, 0.18), vec3(0.05, 0.08, 0.18), smoothstep(0.02, 0.35, h));
             color = mix(color, vec3(0.02, 0.035, 0.10), smoothstep(0.3, 0.85, h));
+
+            vec3 jn = N3(vec3(0.182, -0.970, 0.162));
+            vec2 jf = frame(dir, jn);
+            float jd = length(jf);
+            float jDisc = smoothstep(0.090, 0.072, jd);
+            float jLat = jf.y / 0.082;
+            float bands = 0.5 + 0.5 * sin(jLat * 26.0);
+            float belts = 0.5 + 0.5 * sin(jLat * 9.0 + 1.4);
+            vec3 jCol = mix(vec3(0.55, 0.28, 0.13), vec3(0.96, 0.82, 0.55), bands);
+            jCol = mix(jCol, vec3(0.99, 0.95, 0.88), smoothstep(0.62, 0.9, belts) * 0.5);
+            float spot = smoothstep(0.20, 0.04, length((jf - vec2(0.022, -0.012)) * vec2(1.15, 1.9)));
+            jCol = mix(jCol, vec3(0.78, 0.26, 0.14), spot);
+            jCol *= mix(0.58, 1.0, smoothstep(0.090, 0.012, jd));
+            color += vec3(0.95, 0.75, 0.42) * smoothstep(0.22, 0.07, jd) * (1.0 - jDisc) * 0.4;
+            color = mix(color, jCol, jDisc);
+
+            vec3 sn = N3(vec3(-0.421, -0.862, 0.281));
+            vec2 sf = frame(dir, sn);
+            vec2 ring = vec2(sf.x, sf.y * 2.35);
+            float sd = length(sf);
+            float sDisc = smoothstep(0.052, 0.040, sd);
+            float sRing = smoothstep(0.058, 0.070, length(ring)) * smoothstep(0.145, 0.122, length(ring));
+            sRing *= 1.0 - smoothstep(0.008, 0.0, abs(length(ring) - 0.098));
+            vec3 sCol = mix(vec3(0.78, 0.64, 0.38), vec3(0.98, 0.90, 0.70), 0.5 + 0.5 * sin(sf.y * 80.0));
+            sCol *= mix(0.66, 1.0, smoothstep(0.052, 0.008, sd));
+            vec3 ringCol = vec3(0.90, 0.80, 0.58);
+            color = mix(color, ringCol, sRing * (1.0 - sDisc) * 0.9);
+            color += vec3(0.95, 0.82, 0.5) * smoothstep(0.18, 0.05, sd) * (1.0 - sDisc) * 0.22;
+            color = mix(color, sCol, sDisc);
+            color = mix(color, ringCol, sRing * sDisc * smoothstep(-0.002, 0.014, sf.y) * 0.8);
+
+            vec3 mn = N3(vec3(0.549, -0.699, -0.459));
+            vec2 mf = frame(dir, mn);
+            float md = length(mf);
+            float mDisc = smoothstep(0.040, 0.030, md);
+            vec3 mCol = mix(vec3(0.62, 0.24, 0.12), vec3(0.86, 0.48, 0.28), smoothstep(0.4, 0.9, mf.y / 0.036));
+            mCol = mix(mCol, vec3(0.40, 0.12, 0.08), smoothstep(0.16, 0.02, length(mf - vec2(-0.008, 0.003))));
+            mCol *= mix(0.62, 1.0, smoothstep(0.040, 0.006, md));
+            color += mCol * smoothstep(0.11, 0.035, md) * (1.0 - mDisc) * 0.28;
+            color = mix(color, mCol, mDisc);
+
+            vec3 vn = N3(vec3(-0.200, -0.741, -0.641));
+            vec2 vf = frame(dir, vn);
+            float vd = length(vf);
+            float vDisc = smoothstep(0.030, 0.020, vd);
+            vec3 vCol = vec3(1.0, 0.94, 0.72);
+            color += vCol * smoothstep(0.14, 0.02, vd) * 0.5;
+            color = mix(color, vCol, vDisc);
+
+            vec3 nn = N3(vec3(0.621, -0.661, 0.421));
+            vec2 nf = frame(dir, nn);
+            float nds = length(nf);
+            float nDisc = smoothstep(0.046, 0.034, nds);
+            float nBand = 0.5 + 0.5 * sin(nf.y * 64.0);
+            vec3 nCol = mix(vec3(0.08, 0.18, 0.62), vec3(0.45, 0.72, 0.98), nBand);
+            nCol *= mix(0.55, 1.0, smoothstep(0.046, 0.008, nds));
+            color += nCol * smoothstep(0.13, 0.04, nds) * (1.0 - nDisc) * 0.32;
+            color = mix(color, nCol, nDisc);
+
+            vec3 un = N3(vec3(-0.658, -0.638, -0.399));
+            vec2 uf = frame(dir, un);
+            float ud = length(uf);
+            float uDisc = smoothstep(0.036, 0.026, ud);
+            vec3 uCol = mix(vec3(0.45, 0.78, 0.80), vec3(0.75, 0.92, 0.90), 0.5 + 0.5 * sin(uf.y * 40.0));
+            uCol *= mix(0.65, 1.0, smoothstep(0.036, 0.006, ud));
+            color += uCol * smoothstep(0.10, 0.03, ud) * (1.0 - uDisc) * 0.24;
+            color = mix(color, uCol, uDisc);
+
             gl_FragColor = vec4(color, 1.0);
           }
         `}),[]),t=(0,DP.useMemo)(()=>{let e=new Rg().load(`/moon.png`);return e.colorSpace=``,e.anisotropy=8,new Qh({side:1,depthWrite:!1,toneMapped:!1,fog:!1,uniforms:{uTime:{value:0},uStar:{value:1},uStarSize:{value:1},uSpin:{value:0},uSun:{value:new W(.4,.7,.2)},uMoon:{value:new W(-.4,-.2,-.2)},uMoonMap:{value:e}},vertexShader:`
