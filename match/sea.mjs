@@ -1596,6 +1596,7 @@ function snapshot(human, events = []) {
     seat: human.seat,
     ahead: human.ahead,
     queue: humans.filter((item) => item.seat === "queue").length,
+    eyes: humans.filter((item) => !item.away && item.seat !== "play").length,
     names: [...new Set([
       ...[...ships.values()].filter((ship) => ship.hp > 0 && ship.name).map((ship) => ship.name),
       ...humans
