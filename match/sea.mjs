@@ -463,8 +463,8 @@ function beginFall(ship) {
   if (!ship.bot) {
     const human = humanById(ship.id);
     if (human && !human.away) {
-      human.parked = true;
-      human.seat = "queue";
+      human.parked = false;
+      human.seat = "watch";
       fillBots();
     }
   }
@@ -677,7 +677,9 @@ function assignSeats() {
     if (human.seat === "watch") {
       human.parked = false;
       human.ahead = 0;
-      if (ships.has(human.id)) ships.delete(human.id);
+      const current = ships.get(human.id);
+      const wreck = current && (current.falling || current.held || sinking(current));
+      if (!wreck && ships.has(human.id)) ships.delete(human.id);
       continue;
     }
     if (human.parked) {
@@ -714,8 +716,8 @@ function bench(id) {
   const index = humans.findIndex((human) => human.id === id);
   if (index < 0) return;
   const [human] = humans.splice(index, 1);
-  human.parked = true;
-  human.seat = "queue";
+  human.parked = false;
+  human.seat = "watch";
   humans.push(human);
   ships.delete(id);
   assignSeats();
@@ -1613,6 +1615,7 @@ function snapshot(human, events = []) {
       yaw: ship.yaw,
       hp: Math.max(0, ship.hp),
       speed: ship.speed,
+      throttle: ship.throttle || 0,
       kills: ship.kills,
       score: ship.score || 0,
       born: ship.born || 0,
