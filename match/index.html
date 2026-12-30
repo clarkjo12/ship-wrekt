@@ -4937,7 +4937,7 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
             vec3 color = mix(vec3(0.07, 0.10, 0.18), vec3(0.05, 0.08, 0.18), smoothstep(0.02, 0.35, h));
             color = mix(color, vec3(0.02, 0.035, 0.10), smoothstep(0.3, 0.85, h));
 
-            vec3 jn = N3(vec3(0.060, -0.998, 0.000));
+            vec3 jn = N3(vec3(0.129, -0.990, 0.065));
             vec2 jf = frame(dir, jn);
             float jd = length(jf);
             float jDisc = smoothstep(0.038, 0.030, jd);
@@ -4952,7 +4952,7 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
             color += vec3(0.95, 0.75, 0.42) * smoothstep(0.09, 0.03, jd) * (1.0 - jDisc) * 0.35;
             color = mix(color, jCol, jDisc);
 
-            vec3 sn = N3(vec3(-0.221, -0.975, 0.020));
+            vec3 sn = N3(vec3(-0.344, -0.923, 0.172));
             vec2 sf = frame(dir, sn);
             vec2 ring = vec2(sf.x, sf.y * 2.35);
             float sd = length(sf);
@@ -4967,7 +4967,7 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
             color = mix(color, sCol, sDisc);
             color = mix(color, ringCol, sRing * sDisc * smoothstep(-0.001, 0.006, sf.y) * 0.8);
 
-            vec3 mn = N3(vec3(0.281, -0.960, -0.010));
+            vec3 mn = N3(vec3(0.454, -0.887, -0.087));
             vec2 mf = frame(dir, mn);
             float md = length(mf);
             float mDisc = smoothstep(0.017, 0.012, md);
@@ -4977,7 +4977,7 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
             color += mCol * smoothstep(0.045, 0.015, md) * (1.0 - mDisc) * 0.22;
             color = mix(color, mCol, mDisc);
 
-            vec3 vn = N3(vec3(-0.402, -0.915, -0.020));
+            vec3 vn = N3(vec3(-0.594, -0.800, 0.086));
             vec2 vf = frame(dir, vn);
             float vd = length(vf);
             float vDisc = smoothstep(0.013, 0.009, vd);
@@ -4985,7 +4985,7 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
             color += vCol * smoothstep(0.055, 0.012, vd) * 0.4;
             color = mix(color, vCol, vDisc);
 
-            vec3 nn = N3(vec3(0.443, -0.896, 0.030));
+            vec3 nn = N3(vec3(0.659, -0.744, 0.106));
             vec2 nf = frame(dir, nn);
             float nds = length(nf);
             float nDisc = smoothstep(0.019, 0.014, nds);
@@ -4995,7 +4995,7 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
             color += nCol * smoothstep(0.05, 0.016, nds) * (1.0 - nDisc) * 0.26;
             color = mix(color, nCol, nDisc);
 
-            vec3 un = N3(vec3(-0.020, -0.979, -0.204));
+            vec3 un = N3(vec3(0.022, -0.937, -0.349));
             vec2 uf = frame(dir, un);
             float ud = length(uf);
             float uDisc = smoothstep(0.015, 0.011, ud);
@@ -5004,14 +5004,14 @@ varying vec3 vShade;`).replace(`#include <color_fragment>`,`#include <color_frag
             color += uCol * smoothstep(0.042, 0.013, ud) * (1.0 - uDisc) * 0.2;
             color = mix(color, uCol, uDisc);
 
-            color = farBody(color, dir, vec3(0.183, -0.957, 0.224), 0.012, vec3(0.70, 0.68, 0.62));
-            color = farBody(color, dir, vec3(-0.162, -0.961, 0.223), 0.010, vec3(0.62, 0.78, 0.86));
-            color = farBody(color, dir, vec3(0.346, -0.916, 0.204), 0.011, vec3(0.86, 0.62, 0.32));
-            color = farBody(color, dir, vec3(-0.325, -0.924, 0.203), 0.009, vec3(0.86, 0.72, 0.70));
-            color = farBody(color, dir, vec3(0.204, -0.948, -0.245), 0.013, vec3(0.72, 0.40, 0.28));
-            color = farBody(color, dir, vec3(-0.183, -0.957, -0.224), 0.008, vec3(0.55, 0.82, 0.70));
-            color = farBody(color, dir, vec3(0.411, -0.893, -0.185), 0.010, vec3(0.82, 0.88, 0.96));
-            color = farBody(color, dir, vec3(-0.480, -0.850, 0.210), 0.009, vec3(0.62, 0.48, 0.82));
+            color = farBody(color, dir, vec3(0.269, -0.874, 0.404), 0.012, vec3(0.70, 0.68, 0.62));
+            color = farBody(color, dir, vec3(-0.220, -0.881, 0.419), 0.010, vec3(0.62, 0.78, 0.86));
+            color = farBody(color, dir, vec3(0.554, -0.753, 0.355), 0.011, vec3(0.86, 0.62, 0.32));
+            color = farBody(color, dir, vec3(-0.475, -0.792, 0.384), 0.009, vec3(0.86, 0.72, 0.70));
+            color = farBody(color, dir, vec3(0.310, -0.841, -0.443), 0.013, vec3(0.72, 0.40, 0.28));
+            color = farBody(color, dir, vec3(-0.269, -0.874, -0.404), 0.008, vec3(0.55, 0.82, 0.70));
+            color = farBody(color, dir, vec3(0.643, -0.710, -0.288), 0.010, vec3(0.82, 0.88, 0.96));
+            color = farBody(color, dir, vec3(-0.640, -0.729, -0.243), 0.009, vec3(0.62, 0.48, 0.82));
 
             gl_FragColor = vec4(color, 1.0);
           }
