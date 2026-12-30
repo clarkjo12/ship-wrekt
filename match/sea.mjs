@@ -1596,7 +1596,7 @@ function snapshot(human, events = []) {
     seat: human.seat,
     ahead: human.ahead,
     queue: humans.filter((item) => item.seat === "queue").length,
-    eyes: humans.filter((item) => !item.away && item.seat !== "play").length,
+    eyes: humans.filter((item) => !item.away && item.seat !== "play" && item.eye).length,
     names: [...new Set([
       ...[...ships.values()].filter((ship) => ship.hp > 0 && ship.name).map((ship) => ship.name),
       ...humans
@@ -1747,6 +1747,7 @@ function freshHuman() {
     ahead: 0,
     away: false,
     parked: false,
+    eye: false,
     mineEdge: false,
     torpedoEdge: false,
     atomEdge: false,
@@ -1884,6 +1885,7 @@ function attach(socket) {
       if (msg.t === "in") {
         human.heard = Date.now();
         if (human.away) human.away = false;
+        human.eye = msg.eye === true;
         if (typeof msg.crashRounds === "number" && Number.isFinite(msg.crashRounds)) {
           human.crashRounds = Math.max(0, Math.min(20, Math.round(msg.crashRounds)));
         }
