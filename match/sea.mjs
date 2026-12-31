@@ -1006,8 +1006,8 @@ function stepShips(dt) {
     }
     const locked = Boolean(pilot?.jet && ship.cruiseLock && !pilot.away);
     const target = pilot?.away ? HULL_AWAY : locked ? ship.cruiseLock : ship.boost ? HULL_BOOST : ship.throttle * HULL_SPEED;
-    const rise = locked && ship.speed < ship.cruiseLock - 0.2 ? 2.4 : 0.9;
-    ship.speed += (target - ship.speed) * Math.min(1, dt * rise);
+    if (locked) ship.speed = ship.cruiseLock;
+    else ship.speed += (target - ship.speed) * Math.min(1, dt * 0.9);
     const astern = ship.speed < -0.25 ? -1 : 1;
     const way = Math.min(1, Math.abs(ship.speed) / 8);
     const rate = ship.steer * helm * way * astern;
