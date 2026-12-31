@@ -987,15 +987,26 @@ function stepShips(dt) {
       }
       stepBoost(ship, dt, Boolean(ship.wantBoost) && !pilot?.away);
     }
-    if ((ship.enter || 0) > 0) {
+    if ((ship.enter || 0) > 0 || (ship.enterPad || 0) > 0) {
       const remain = enterRemain(ship.x, ship.z);
-      ship.enter = remain;
       if (remain > 0) {
+        ship.enter = remain;
+        ship.enterPad = 1.5;
         ship.throttle = 0.78;
         ship.steer = 0;
         ship.wantBoost = false;
         ship.boost = false;
         ship.cruiseLock = 0;
+      } else {
+        ship.enterPad = Math.max(0, (ship.enterPad ?? 1.5) - dt);
+        ship.enter = ship.enterPad;
+        if (ship.enterPad > 0) {
+          ship.throttle = 0.78;
+          ship.steer = 0;
+          ship.wantBoost = false;
+          ship.boost = false;
+          ship.cruiseLock = 0;
+        }
       }
     }
     if (pilot?.jet && !pilot.away && (ship.enter || 0) <= 0) {
