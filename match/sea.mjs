@@ -857,7 +857,7 @@ function humanById(id) {
 function lockCruise(ship, throttle = 0) {
   const full = HULL_SPEED;
   const boosted = ship.boost || ship.speed > full + 0.8;
-  const aimed = boosted ? full : Math.max(ship.speed, Math.max(0, throttle) * full);
+  const aimed = boosted ? full : Math.max(0, ship.speed, Math.max(0, throttle) * full);
   ship.cruiseLock = Math.max(full * 0.5, Math.min(full, aimed));
 }
 
@@ -998,9 +998,16 @@ function stepShips(dt) {
         ship.cruiseLock = 0;
       }
     }
+    if (pilot?.jet && !pilot.away && (ship.enter || 0) <= 0) {
+      const floor = HULL_SPEED * 0.5;
+      if (!(ship.cruiseLock > 0)) ship.cruiseLock = floor;
+      else if (ship.cruiseLock < floor) ship.cruiseLock = floor;
+      else if (ship.cruiseLock > HULL_SPEED) ship.cruiseLock = HULL_SPEED;
+    }
     const locked = Boolean(pilot?.jet && ship.cruiseLock && !pilot.away);
     const target = pilot?.away ? HULL_AWAY : locked ? ship.cruiseLock : ship.boost ? HULL_BOOST : ship.throttle * HULL_SPEED;
-    ship.speed += (target - ship.speed) * Math.min(1, dt * 0.9);
+    const rise = locked && ship.speed < ship.cruiseLock - 0.2 ? 2.4 : 0.9;
+    ship.speed += (target - ship.speed) * Math.min(1, dt * rise);
     const astern = ship.speed < -0.25 ? -1 : 1;
     const way = Math.min(1, Math.abs(ship.speed) / 8);
     const rate = ship.steer * helm * way * astern;
