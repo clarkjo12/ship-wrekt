@@ -453,7 +453,7 @@ function beginFall(ship) {
   ship.cruiseLock = 0;
   ship.fallVx = nx * (pace * 0.35 + 8);
   ship.fallVz = nz * (pace * 0.35 + 8);
-  ship.fallVy = -6;
+  ship.fallVy = -14;
   ship.y = 1.4;
   ship.fallPitch = 0.08;
   ship.fallRoll = 0;
@@ -475,9 +475,9 @@ function stepFall(ship, dt) {
   ship.x += ship.fallVx * dt;
   ship.z += ship.fallVz * dt;
   ship.y += ship.fallVy * dt;
-  ship.fallVy -= 16 * dt;
-  ship.fallPitch += 0.72 * dt;
-  ship.fallRoll += ship.rollSign * 1.05 * dt;
+  ship.fallVy -= 34 * dt;
+  ship.fallPitch += 1.15 * dt;
+  ship.fallRoll += ship.rollSign * 1.6 * dt;
   ship.yaw += ship.rollSign * 0.18 * dt;
   if (ship.fallAge > 4.6 || ship.y < -90) {
     ship.falling = false;
