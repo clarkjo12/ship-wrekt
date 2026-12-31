@@ -865,10 +865,10 @@ function stepBots(dt) {
   for (const ship of ships.values()) {
     if (!ship.bot || ship.hp <= 0 || ship.clearing) continue;
     const rank = Math.max(1, Math.min(10, ship.rank || 1));
-    const climb = 1 + ((rank - 1) / 9) * 0.75;
-    const gear = Math.max(0.35, Math.min(2, botDrive || 1));
-    const skill = Math.min(2, climb * gear);
-    ship.calm = Math.max(0, ship.calm - dt * skill);
+    const drive = Math.max(0.35, botDrive || 1);
+    const aim = Math.max(0.25, botAim || 1);
+    const nerve = Math.max(0.35, botNerve || 1);
+    ship.calm = Math.max(0, ship.calm - dt * drive);
     let nearest = null;
     let best = 1e9;
     for (const other of ships.values()) {
@@ -881,41 +881,42 @@ function stepBots(dt) {
     }
     const side = ship.id.charCodeAt(ship.id.length - 1) % 2 === 0 ? 1 : -1;
     let wantBoost = false;
+    let throttle = Math.min(1, 0.5 + drive * 0.14);
+    let steer = 0;
     if (ship.calm > 0 || !nearest) {
       const radius = Math.hypot(ship.x, ship.z);
-      ship.throttle = 0.62;
-      ship.steer = 0;
       if (radius > SPAWN_RIM - 80) {
         const inbound = Math.atan2(ship.x, ship.z);
-        ship.steer = Math.max(-1, Math.min(1, wrap(inbound - ship.yaw) * 1.2));
+        steer = Math.max(-1, Math.min(1, wrap(inbound - ship.yaw) * (1.1 + aim * 0.4)));
       }
     } else {
-      const aimX = nearest.x;
-      const aimZ = nearest.z;
-      const want = Math.atan2(-(aimX - ship.x), -(aimZ - ship.z));
+      const want = Math.atan2(-(nearest.x - ship.x), -(nearest.z - ship.z));
       const delta = wrap(want - ship.yaw);
-      if (best < 200) {
-        const pass = wrap(want + side * 1.15);
-        ship.steer = Math.max(-0.65, Math.min(0.65, wrap(pass - ship.yaw) * 1.1));
-        ship.throttle = 0.72;
-      } else {
-        ship.steer = Math.max(-1, Math.min(1, delta * 1.4));
-        ship.throttle = 0.7;
-        wantBoost = best > 860 - rank * 18 && best < 1400 && Math.abs(delta) < 0.35 + (rank - 1) * 0.02;
+      const aligned = Math.abs(delta);
+      steer = Math.max(-1, Math.min(1, delta * (1.05 + aim * 0.7)));
+      if (aligned > 2.1) throttle = -0.45;
+      else if (aligned > 1.25) throttle = 0.4;
+      else if (best < 160) throttle = Math.min(1, 0.75 + drive * 0.1);
+      else throttle = 1;
+      wantBoost = aligned < 0.4 + nerve * 0.05 && best > 220 && best < 1500 && nerve >= 1;
+      if (best < 220) {
+        const pass = wrap(want + side * 0.9);
+        steer = Math.max(-1, Math.min(1, wrap(pass - ship.yaw) * (1.05 + aim * 0.55)));
       }
       ship.torpedoWait -= dt;
-      const far = 640 + (rank - 1) * 28;
-      if (ship.torpedoWait <= 0 && best > 280 && best < far && Math.abs(delta) < 0.28 * skill) spawnTorpedo(ship);
-      if (ship.mineWait <= 0 && best < 160 + (rank - 1) * 6 && Math.abs(delta) > 1.2 - (rank - 1) * 0.04) spawnMine(ship);
+      const far = 520 + nerve * 180 + (rank - 1) * 16;
+      if (ship.torpedoWait <= 0 && best > 240 && best < far && aligned < 0.22 + aim * 0.08) spawnTorpedo(ship);
+      if (ship.mineWait <= 0 && best < 140 + nerve * 30 && aligned > 0.9) spawnMine(ship);
     }
     stepBoost(ship, dt, wantBoost);
-    ship.throttle = Math.max(-1, Math.min(1, ship.throttle * skill));
+    ship.steer = steer;
+    ship.throttle = Math.max(-1, Math.min(1, throttle));
   }
 }
 
 function shoveBots() {
   const live = [...ships.values()].filter((ship) => ship.hp > 0);
-  const min = 220;
+  const min = 48;
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < live.length; i++) {
       for (let j = i + 1; j < live.length; j++) {
@@ -1902,9 +1903,9 @@ function attach(socket) {
         if (typeof msg.bombHeight === "number" && Number.isFinite(msg.bombHeight)) {
           bombHeight = Math.max(80, Math.min(1400, msg.bombHeight));
         }
-        if (typeof msg.botDrive === "number" && Number.isFinite(msg.botDrive)) botDrive = Math.max(0.35, Math.min(2, msg.botDrive));
-        if (typeof msg.botAim === "number" && Number.isFinite(msg.botAim)) botAim = Math.max(0.25, Math.min(2.5, msg.botAim));
-        if (typeof msg.botNerve === "number" && Number.isFinite(msg.botNerve)) botNerve = Math.max(0.35, Math.min(2.5, msg.botNerve));
+        if (typeof msg.botDrive === "number" && Number.isFinite(msg.botDrive)) botDrive = Math.max(0.35, Math.min(3.4, msg.botDrive));
+        if (typeof msg.botAim === "number" && Number.isFinite(msg.botAim)) botAim = Math.max(0.25, Math.min(3.4, msg.botAim));
+        if (typeof msg.botNerve === "number" && Number.isFinite(msg.botNerve)) botNerve = Math.max(0.35, Math.min(3.4, msg.botNerve));
         if (typeof msg.chuteFall === "number" && Number.isFinite(msg.chuteFall)) {
           chuteFall = Math.max(1, Math.min(36, msg.chuteFall));
         }
