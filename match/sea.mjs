@@ -546,7 +546,7 @@ function fillBots() {
   const pilots = humans.filter((human) => human.seat === "play");
   const need = Math.max(0, SEATS - pilots.length);
   const bots = [...ships.values()].filter(
-    (ship) => ship.bot && ship.playing && !ship.clearing && (ship.hp > 0 || ship.falling || sinking(ship)),
+    (ship) => ship.bot && ship.playing && !ship.clearing && ship.hp > 0 && !ship.falling,
   );
   while (bots.length < need) {
     const rank = heirs.length ? heirs.shift() : 1;
@@ -905,8 +905,15 @@ function stepBots(dt) {
       }
       ship.torpedoWait -= dt;
       const far = 520 + nerve * 180 + (rank - 1) * 16;
-      if (ship.torpedoWait <= 0 && best > 240 && best < far && aligned < 0.22 + aim * 0.08) spawnTorpedo(ship);
-      if (ship.mineWait <= 0 && best < 140 + nerve * 30 && aligned > 0.9) spawnMine(ship);
+      if (!nearest.bot && ship.torpedoWait <= 0 && best > 240 && best < far && aligned < 0.22 + aim * 0.08) spawnTorpedo(ship);
+      if (!nearest.bot && ship.mineWait <= 0 && best < 140 + nerve * 30 && aligned > 0.9) spawnMine(ship);
+    }
+    const radius = Math.hypot(ship.x, ship.z);
+    if (radius > WORLD_R - 90) {
+      const inbound = Math.atan2(ship.x, ship.z);
+      steer = Math.max(-1, Math.min(1, wrap(inbound - ship.yaw) * 2.4));
+      if (throttle < 0.55) throttle = 0.85;
+      wantBoost = false;
     }
     stepBoost(ship, dt, wantBoost);
     ship.steer = steer;
@@ -1724,6 +1731,7 @@ setInterval(() => {
     stepSeaChutes(TICK);
     stepSkybombs(TICK);
     reap();
+    fillBots();
     acc -= TICK;
   }
   broadcast();
