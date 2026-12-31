@@ -857,8 +857,8 @@ function humanById(id) {
 function lockCruise(ship, throttle = 0) {
   const full = HULL_SPEED;
   const boosted = ship.boost || ship.speed > full + 0.8;
-  const aimed = boosted ? full : Math.max(0, ship.speed, Math.max(0, throttle) * full);
-  ship.cruiseLock = Math.max(full * 0.5, Math.min(full, aimed));
+  const sample = boosted ? full : Math.max(0, ship.speed);
+  ship.cruiseLock = Math.max(full * 0.5, Math.min(full, sample));
 }
 
 function stepBots(dt) {
