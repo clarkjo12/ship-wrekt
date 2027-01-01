@@ -51,6 +51,72 @@ const BOXES = [
 ];
 const PIER_COLS = [-16.5, -5.5, 5.5, 16.5].map((z) => ({ x: 34, z: -42 + z }));
 const PIER_R = 1.4;
+let arenaId = 0;
+
+function arenaBlocks(map, R) {
+  const k = R / 947;
+  const out = [];
+  if (map === 1) {
+    out.push({ x: 0, z: 0, r: 258 * k, h: 30 });
+    out.push({ x: -36 * k, z: -28 * k, r: 0, jr: 34 * k, h: 112, ship: false });
+  } else if (map === 2) {
+    const ring = R * 0.55;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.2;
+      out.push({ x: Math.cos(a) * ring, z: Math.sin(a) * ring, r: 8 * k, h: 400 });
+    }
+  } else if (map === 3) {
+    const spec = [
+      [0.55, 0.3, 110],
+      [2, 0.52, 72],
+      [3.4, 0.24, 90],
+      [4.6, 0.58, 48],
+      [5.5, 0.38, 64],
+      [1.3, 0.68, 42],
+    ];
+    const wrecks = { 0: [0, 0, 3.8], 2: [0, 2, 3.3], 4: [0, 0, 3] };
+    spec.forEach((b, i) => {
+      const x = Math.cos(b[0]) * R * b[1];
+      const z = Math.sin(b[0]) * R * b[1];
+      out.push({ x, z, r: b[2] * k, h: 11 });
+      const w = wrecks[i];
+      if (w) out.push({ x: x + w[0], z: z + w[1], r: 0, jr: 14 * w[2], h: 12 + 5.4 * w[2], ship: false });
+    });
+  }
+  return out;
+}
+
+function keepOffArena(ship) {
+  const blocks = arenaBlocks(arenaId, WORLD_R);
+  for (let pass = 0; pass < 2; pass++) {
+    for (const b of blocks) {
+      if (b.ship === false || !(b.r > 0)) continue;
+      const dx = ship.x - b.x;
+      const dz = ship.z - b.z;
+      const dist = Math.hypot(dx, dz) || 0.001;
+      const limit = b.r + 14;
+      if (dist >= limit) continue;
+      ship.x = b.x + (dx / dist) * limit;
+      ship.z = b.z + (dz / dist) * limit;
+    }
+  }
+}
+
+function hitsArena(x0, y0, z0, x1, y1, z1) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dz = z1 - z0;
+  const len2 = dx * dx + dz * dz;
+  for (const b of arenaBlocks(arenaId, WORLD_R)) {
+    let t = 0;
+    if (len2 > 1e-8) t = Math.max(0, Math.min(1, ((b.x - x0) * dx + (b.z - z0) * dz) / len2));
+    if (b.jet === false) continue;
+    if (y0 + dy * t > b.h) continue;
+    const rad = b.jr != null ? b.jr : b.r;
+    if (Math.hypot(x0 + dx * t - b.x, z0 + dz * t - b.z) <= rad) return true;
+  }
+  return false;
+}
 const PIER = { x: 34, z: -42, hx: 2.7, hz: 22 };
 const SPAWN_RIM = WORLD_R - 320;
 const CALM = 14;
@@ -1025,6 +1091,7 @@ function stepShips(dt) {
     ship.x += fx * ship.speed * dt;
     ship.z += fz * ship.speed * dt;
     keepOffPier(ship);
+    keepOffArena(ship);
     ship.mineWait = Math.max(0, ship.mineWait - dt);
     if (!ship.bot) ship.torpedoWait = Math.max(0, ship.torpedoWait - dt);
     const radius = Math.hypot(ship.x, ship.z);
@@ -1457,7 +1524,7 @@ function stepWeapons(dt) {
     }
     const x0 = fish.px;
     const z0 = fish.pz;
-    if (hitsColumn(x0, z0, fish.x, fish.z)) {
+    if (hitsColumn(x0, z0, fish.x, fish.z) || hitsArena(x0, 1.6, z0, fish.x, 1.6, fish.z)) {
       ledger.note(tick, "splash", { x: fish.x, z: fish.z, cause: "pier" });
       torpedoes.splice(i, 1);
       continue;
@@ -1487,7 +1554,7 @@ function stepWeapons(dt) {
     round.z += round.vz * dt;
     let hit = null;
     if (round.life > 0 && round.y > 0) {
-      if (ordnanceOnSegment(x0, y0, z0, round.x, round.y, round.z, 2.6, 3.4)) {
+      if (ordnanceOnSegment(x0, y0, z0, round.x, round.y, round.z, 2.6, 3.4) || hitsArena(x0, y0, z0, round.x, round.y, round.z)) {
         rounds.splice(i, 1);
         continue;
       }
@@ -1665,6 +1732,10 @@ function snapshot(human, events = []) {
 }
 
 function applyInput(human, input) {
+  if (input && input.arena != null && input.arena !== "") {
+    const n = Number(input.arena);
+    if (n >= 0 && n <= 3) arenaId = n | 0;
+  }
   const ship = ships.get(human.id);
   if (!ship || human.seat !== "play") {
     human.jet = null;
